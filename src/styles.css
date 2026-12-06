@@ -179,3 +179,7 @@ input.rename { flex:1; min-width:0; height:20px; border:0; outline:0; border-rad
 
 /* No overlay traffic lights outside macOS: the native title bar sits above the window content. */
 :root[data-os=win] #traffic, :root[data-os=linux] #traffic { height:12px; }
+
+.trow .sub { color:var(--t3); font-size:11px; margin-left:auto; max-width:45%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:none; }
+.trow.sel .sub { color:rgba(255,255,255,.75); }
+.clear-recent { margin:10px 6px; font-size:12px; color:var(--accent); }

@@ -10,6 +10,7 @@ const P: Record<string, string> = {
   info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
   chevron: '<path d="m9 18 6-6-6-6"/>',
   plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
 };
 export function icon(name: keyof typeof P | string, size = 16, stroke = 1.6, extra = ""): string {

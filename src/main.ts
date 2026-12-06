@@ -131,6 +131,19 @@ function addStar(row: HTMLElement, f: Fav) {
   row.append(s); starRefreshers.add(refresh); queueMicrotask(refresh);
 }
 
+// ======================= recent files =======================
+type Recent = { conn: string; path: string; name: string };
+let recents: Recent[] = JSON.parse(localStorage.getItem("recent") || "[]");
+const saveRecents = () => localStorage.setItem("recent", JSON.stringify(recents));
+function addRecent(conn: string, path: string, name: string) {
+  recents = [{ conn, path, name }, ...recents.filter(r => !(r.conn === conn && r.path === path))].slice(0, 30);
+  saveRecents();
+  // Rebuild lazily so the list doesn't reshuffle under the cursor while it is open.
+  if (rail !== "recent") { views.get("recent")?.remove(); views.delete("recent"); }
+}
+/** Rail entries that list items from several places instead of one folder tree. */
+const isVirtual = (k: string) => k === "fav" || k === "recent";
+
 // ======================= rail & sidebar =======================
 type RailKey = string; // "fav" | "home" | "computer" | saved conn id
 let rail: RailKey = "home";
@@ -147,6 +160,7 @@ function renderRail() {
     box.append(b);
   };
   item("fav", "star", "Favorites");
+  item("recent", "clock", "Recent files");
   item("home", "house", homePath.split(/[\\/]/).filter(Boolean).pop() || "Home");
   item("computer", "laptop", "Computer");
   for (const c of saved) {
@@ -182,6 +196,7 @@ function railRoot(key: RailKey): { conn: string; path: () => Promise<string> } {
 function setHeader(key: RailKey) {
   let t = "", s = "";
   if (key === "fav") { t = "Favorites"; s = "Pinned items"; }
+  else if (key === "recent") { t = "Recent"; s = "Last opened files"; }
   else if (key === "home") { t = homePath.split(/[\\/]/).filter(Boolean).pop() || "Home"; s = homePath; }
   else if (key === "computer") { t = "Computer"; s = "Local volumes"; }
   else { const c = saved.find(x => x.id === key); if (c) { t = c.name || c.host; s = `${c.host} · SFTP`; } }
@@ -198,6 +213,21 @@ function showRail(key: RailKey) {
 async function buildView(key: RailKey) {
   views.get(key)?.remove();
   const v = el("div", "view"); v.hidden = key !== rail; trees.append(v); views.set(key, v);
+  if (key === "recent") {
+    const known = recents.filter(r => r.conn === "local" || saved.some(c => c.id === r.conn));
+    if (!known.length) { v.append(el("div", "hint", "Files you open will show up here.")); return; }
+    for (const r of known) {
+      const x = makeRow({ name: r.name, path: r.path, is_dir: false }, r.conn, 0);
+      const dir = parentOf(r.path), sub = el("span", "sub");
+      sub.textContent = r.conn === "local" && homePath && dir.startsWith(homePath) ? "~" + dir.slice(homePath.length) : dir;
+      x.row.querySelector(".name")!.after(sub);
+      x.row.title = `${connLabel(r.conn)} — ${r.path}`; v.append(x.wrap);
+    }
+    const clear = el("button", "clear-recent", "Clear recent files");
+    clear.onclick = () => { recents = []; saveRecents(); buildView("recent"); };
+    v.append(clear);
+    return;
+  }
   if (key === "fav") {
     if (!favs.length) { v.append(el("div", "hint", "Hover a file or folder and click ☆ to pin it.")); return; }
     for (const f of favs) { const r = makeRow({ name: f.name, path: f.path, is_dir: f.is_dir }, f.conn, 0); r.row.title = `${connLabel(f.conn)} — ${f.path}`; v.append(r.wrap); }
@@ -305,6 +335,12 @@ function remapPaths(conn: string, from: string, to: string | null) {
     const p = to + f.path.slice(from.length); return [{ ...f, path: p, name: baseName(p) }];
   });
   localStorage.setItem("favs", JSON.stringify(favs));
+  recents = recents.flatMap(r => {
+    if (r.conn !== conn || !under(r.path)) return [r];
+    if (to === null) return [];
+    const p = to + r.path.slice(from.length); return [{ ...r, path: p, name: baseName(p) }];
+  });
+  saveRecents(); views.get("recent")?.remove(); views.delete("recent");
   renderTabs(); renderCrumbs(); if (rail === "fav") buildView("fav");
 }
 
@@ -342,9 +378,9 @@ async function createItem(conn: string, dir: string, isDir: boolean) {
 
 /** Folder that "New File/Folder" and "Find in files" act on: the selected folder, else the sidebar root. */
 async function currentScope(): Promise<Scope> {
-  if (lastSel && (rail === "fav" || lastSel.conn === railRoot(rail).conn))
+  if (lastSel && (isVirtual(rail) || lastSel.conn === railRoot(rail).conn))
     return { conn: lastSel.conn, path: lastSel.is_dir ? lastSel.path : parentOf(lastSel.path) };
-  if (rail !== "fav") { const r = railRoot(rail); return { conn: r.conn, path: await r.path() }; }
+  if (!isVirtual(rail)) { const r = railRoot(rail); return { conn: r.conn, path: await r.path() }; }
   return { conn: "local", path: homePath };
 }
 
@@ -476,11 +512,12 @@ async function activate(t: Tab) {
 
 async function openFile(connKey: string, path: string, name: string) {
   const ex = tabs.find(t => t.conn === connKey && t.path === path);
-  if (ex) { await activate(ex); return; }
+  if (ex) { addRecent(connKey, path, name); await activate(ex); return; }
   try {
     const id = await ensureConn(connKey);
     const info = await invoke<Info>("file_info", { id, path });
     const t: Tab = { id, conn: connKey, name, path, info, mode: info.binary || info.size > TEXT_LIMIT ? "hex" : "text", dirty: false };
+    addRecent(connKey, path, name);
     stash(); tabs.push(t); current = t; resetFind(); $("info-pop").hidden = true;
     Object.assign(ed.meta, { encoding: info.encoding, readonly: false, syntax: "AUTO" });
     saveBtn.disabled = true;
@@ -731,13 +768,13 @@ $("fif-regex").onclick = () => { regexOn = !regexOn; $("fif-regex").classList.to
 $("fif-btn").onclick = () => (searchMode ? setSearchMode(false) : openSearch());
 
 // ======================= command palette (⌘K / ⌘P) =======================
-type PalItem = { kind: "file" | "action"; label: string; sub?: string; run: () => void; shortcut?: string };
+type PalItem = { kind: "recent" | "file" | "action"; label: string; sub?: string; run: () => void; shortcut?: string };
 const pal = $("palette"), palQ = $<HTMLInputElement>("pal-q"), palRes = $("pal-results");
 const index = new Map<string, { at: number; files: { name: string; path: string }[]; loading?: boolean }>();
 let palItems: PalItem[] = [], palIdx = 0, palFilesOnly = false, palScope: Scope | null = null;
 
 async function palScopeNow(): Promise<Scope> {
-  if (rail !== "fav") { const r = railRoot(rail); return { conn: r.conn, path: await r.path() }; }
+  if (!isVirtual(rail)) { const r = railRoot(rail); return { conn: r.conn, path: await r.path() }; }
   return { conn: current?.conn ?? "local", path: current ? current.path.replace(/[\\/][^\\/]*$/, "") || "/" : homePath };
 }
 async function loadIndex(s: Scope) {
@@ -763,7 +800,14 @@ function fuzzy(q: string, name: string, path: string): number {
 function palRefresh() {
   const q = palQ.value.trim(); palItems = [];
   const rec = palScope ? index.get(ckey(palScope.conn, palScope.path)) : undefined;
-  const files = (rec?.files ?? []).map(f => ({ f, s: fuzzy(q, f.name, f.path) })).filter(x => x.s >= 0).sort((a, b) => b.s - a.s).slice(0, 40);
+  if (!q) {
+    for (const r of recents.filter(r => r.conn === "local" || saved.some(c => c.id === r.conn)).slice(0, 8)) {
+      const dir = parentOf(r.path);
+      palItems.push({ kind: "recent", label: r.name, sub: r.conn === "local" ? (homePath && dir.startsWith(homePath) ? "~" + dir.slice(homePath.length) : dir) : `${connLabel(r.conn)}: ${dir}`,
+        run: async () => { await openFile(r.conn, r.path, r.name); reveal(r.conn, r.path); } });
+    }
+  }
+  const files = (!q ? [] : rec?.files ?? []).map(f => ({ f, s: fuzzy(q, f.name, f.path) })).filter(x => x.s >= 0).sort((a, b) => b.s - a.s).slice(0, 40);
   for (const { f } of files) {
     const dir = f.path.slice(0, f.path.length - f.name.length).replace(/[\\/]$/, "");
     palItems.push({ kind: "file", label: f.name, sub: palScope && palScope.conn === "local" && homePath && dir.startsWith(homePath) ? "~" + dir.slice(homePath.length) : dir,
@@ -783,12 +827,12 @@ function palRefresh() {
   palIdx = Math.min(palIdx, Math.max(0, palItems.length - 1));
   palDraw(rec?.loading ?? false, !!q);
 }
-function palDraw(loading: boolean, hasQ: boolean) {
+function palDraw(loading: boolean, _hasQ: boolean) {
   palRes.textContent = "";
   let lastKind = "";
   palItems.forEach((it, i) => {
-    if (it.kind !== lastKind) { lastKind = it.kind; palRes.append(el("div", "pal-head", it.kind === "file" ? (hasQ ? "Files" : "Files") : "Actions")); }
-    const r = el("div", "pal-row" + (i === palIdx ? " on" : ""), icon(it.kind === "file" ? "file" : "search", 15, 1.6));
+    if (it.kind !== lastKind) { lastKind = it.kind; palRes.append(el("div", "pal-head", it.kind === "recent" ? "Recent" : it.kind === "file" ? "Files" : "Actions")); }
+    const r = el("div", "pal-row" + (i === palIdx ? " on" : ""), icon(it.kind === "action" ? "search" : "file", 15, 1.6));
     const n = el("span"); n.textContent = it.label; r.append(n);
     const sub = el("span", "sub"); sub.textContent = it.shortcut ?? it.sub ?? ""; if (sub.textContent) r.append(sub);
     r.onmousemove = () => { if (palIdx !== i) { palIdx = i; palRes.querySelector(".pal-row.on")?.classList.remove("on"); r.classList.add("on"); } };
