@@ -15,6 +15,7 @@
       <aside id="sidebar">
         <header id="side-head" data-tauri-drag-region>
           <div class="titles" data-tauri-drag-region><div id="side-title"></div><div id="side-sub"></div></div>
+          <button id="edit-conn" class="icon-btn" title="Edit connection" hidden></button>
           <button id="fif-btn" class="icon-btn" title="Find in files (⇧⌘F)"></button>
         </header>
         <div id="trees"></div>
@@ -63,7 +64,7 @@
     </dialog>
     <dialog id="conn-dialog">
       <form method="dialog" id="conn-form">
-        <h3>SFTP connection</h3>
+        <h3 id="conn-title">SFTP connection</h3>
         <label>Name <input name="name" placeholder="My server" /></label>
         <label>Host <input name="host" required /></label>
         <label>Port <input name="port" type="number" value="22" required /></label>

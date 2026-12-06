@@ -168,12 +168,18 @@ function renderRail() {
     b.title = `${c.name || c.host} — ${c.user}@${c.host}`;
     const st = status.get(c.id); if (st) b.append(el("span", "dot " + (st === "connected" ? "" : st)));
     b.onclick = () => showRail(c.id);
-    b.oncontextmenu = ev => { ev.preventDefault(); showCtx(ev, [["Remove connection", () => removeConn(c)]]); };
+    b.oncontextmenu = ev => { ev.preventDefault(); showCtx(ev, [["Edit connection…", () => editConn(c)], ["Remove connection", () => removeConn(c)]]); };
     box.append(b);
   }
   const add = el("button", "rail-item rail-add", icon("plus", 20, 1.4)); add.title = "Add connection";
-  add.onclick = () => $<HTMLDialogElement>("conn-dialog").showModal();
+  add.onclick = () => openNewConn();
   box.append(add);
+}
+
+function openNewConn() {
+  $("conn-title").textContent = "SFTP connection";
+  (document.querySelector('#conn-form [name=password]') as HTMLInputElement).placeholder = "saved in system keychain (optional)";
+  $<HTMLDialogElement>("conn-dialog").showModal();
 }
 
 function removeConn(c: SavedConn) {
@@ -201,6 +207,7 @@ function setHeader(key: RailKey) {
   else if (key === "computer") { t = "Computer"; s = "Local volumes"; }
   else { const c = saved.find(x => x.id === key); if (c) { t = c.name || c.host; s = `${c.host} · SFTP`; } }
   $("side-title").textContent = t; $("side-sub").textContent = s;
+  $("edit-conn").hidden = !saved.some(x => x.id === key);
 }
 
 function showRail(key: RailKey) {
@@ -821,7 +828,7 @@ function palRefresh() {
       acts.push({ kind: "action", label: current.mode === "hex" ? "Show as text" : "Show as hex", shortcut: key("⇧⌘H"), run: () => setMode(current!.mode === "hex" ? "text" : "hex") });
       acts.push({ kind: "action", label: "File info", shortcut: key("⌘I"), run: toggleInfo });
     }
-    acts.push({ kind: "action", label: "Add connection…", run: () => $<HTMLDialogElement>("conn-dialog").showModal() });
+    acts.push({ kind: "action", label: "Add connection…", run: () => openNewConn() });
     for (const a of acts) if (!q || a.label.toLowerCase().includes(q.toLowerCase())) palItems.push(a);
   }
   palIdx = Math.min(palIdx, Math.max(0, palItems.length - 1));
@@ -916,13 +923,42 @@ addEventListener("keydown", e => {
 
 // ======================= add-connection dialog =======================
 const dlg = $<HTMLDialogElement>("conn-dialog"), form = $<HTMLFormElement>("conn-form");
+let editing: SavedConn | null = null;
+$("edit-conn").innerHTML = icon("pencil", 15, 1.8);
+$("edit-conn").onclick = () => { const c = saved.find(x => x.id === rail); if (c) editConn(c); };
 $("conn-cancel").onclick = () => dlg.close();
-form.onsubmit = () => {
+dlg.addEventListener("close", () => { editing = null; form.reset(); });
+
+function editConn(c: SavedConn) {
+  editing = c;
+  $("conn-title").textContent = "Edit connection";
+  const set = (n: string, v: string | number) => ((form.elements.namedItem(n) as HTMLInputElement).value = String(v));
+  set("name", c.name); set("host", c.host); set("port", c.port); set("user", c.user); set("key", c.key); set("path", c.path); set("password", "");
+  (form.elements.namedItem("password") as HTMLInputElement).placeholder = "leave blank to keep the saved password";
+  dlg.showModal();
+}
+
+form.onsubmit = async () => {
   const f = new FormData(form); const g = (k: string) => String(f.get(k) || "").trim();
+  const fields = { name: g("name"), host: g("host"), port: Number(g("port")) || 22, user: g("user"), key: g("key"), path: g("path") };
+  const pw = String(f.get("password") || "");
+  if (editing) {
+    const c = editing;
+    const reconnect = fields.host !== c.host || fields.port !== c.port || fields.user !== c.user || fields.key !== c.key || !!pw;
+    Object.assign(c, fields); persist();
+    if (pw) await secretSet(`${c.id}:password`, pw);
+    if (reconnect) {                                  // drop the old session; it reconnects on next use
+      const id = live.get(c.id); if (id) invoke("disconnect", { id });
+      live.delete(c.id); status.delete(c.id);
+    }
+    views.get(c.id)?.remove(); views.delete(c.id);    // the start folder may have changed
+    renderRail(); showRail(c.id);
+    return;
+  }
   const id = crypto.randomUUID();
-  if (g("password")) secretSet(`${id}:password`, String(f.get("password")));
-  saved.push({ id, name: g("name"), host: g("host"), port: Number(g("port")) || 22, user: g("user"), key: g("key"), path: g("path") });
-  persist(); form.reset(); renderRail(); showRail(id);
+  if (pw) secretSet(`${id}:password`, pw);
+  saved.push({ id, ...fields });
+  persist(); renderRail(); showRail(id);
 };
 
 // ======================= boot =======================
