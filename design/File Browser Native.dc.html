@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<style>body{margin:0;background:#dcdce0;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",system-ui,sans-serif;color:#1d1d1f;-webkit-font-smoothing:antialiased}a{color:#007aff}a:hover{color:#0062cc}*{box-sizing:border-box}</style>
+</helmet>
+<section style="padding:72px 72px 0;display:flex;flex-direction:column;gap:28px">
+<div style="display:flex;flex-direction:column;gap:6px"><div style="font-size:28px;font-weight:600;letter-spacing:-0.01em">Rail + palette — light &amp; dark</div><div style="font-size:15px;color:#6e6e73">Based on <a href="#3b">3b</a>. Toolbar search = find in this file (⌘F). Magnifier next to the server name = find in files (⇧⌘F), shown in <a href="#4c">4c</a>. ⌘K = go to file / commands.</div></div>
+<div style="display:flex;flex-wrap:wrap;gap:56px;align-items:flex-start">
+<div id="4a" style="display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;gap:10px;align-items:center"><span style="font-size:12px;font-weight:600;background:#1d1d1f;color:#fff;padding:2px 8px;border-radius:5px">4a</span><span style="font-size:14px;color:#8e8e93">Rail + palette · light</span></div>
+<div style="position:relative;width:1100px;height:720px;border-radius:12px;overflow:hidden;display:flex;background:#fff;color:#1d1d1f;box-shadow:0 0 0 0.5px rgba(0,0,0,0.22),0 22px 56px rgba(0,0,0,0.2)">
+  <div style="width:60px;flex-shrink:0;display:flex;flex-direction:column;align-items:center;gap:8px;padding:16px 0;background:#ebebed;border-right:1px solid rgba(0,0,0,0.08)">
+    <div style="display:flex;gap:5px;margin-bottom:14px"><span style="width:9px;height:9px;border-radius:50%;background:#ff5f57"></span><span style="width:9px;height:9px;border-radius:50%;background:#febc2e"></span><span style="width:9px;height:9px;border-radius:50%;background:#28c840"></span></div>
+    <div style="width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#6e6e73">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M11.5 2.3a.5.5 0 0 1 .9 0l2.3 4.7 5.2.8a.5.5 0 0 1 .3.8l-3.8 3.7.9 5.2a.5.5 0 0 1-.7.5L12 15.6l-4.7 2.4a.5.5 0 0 1-.7-.5l.9-5.2-3.8-3.7a.5.5 0 0 1 .3-.8l5.2-.8Z"></path></svg></div>
+    <div style="width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#6e6e73">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10a2 2 0 0 1 .7-1.5l7-6a2 2 0 0 1 2.6 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg></div>
+    <div style="width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#6e6e73">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M2 20h20"></path></svg></div>
+    <div style="position:relative;width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.07);color:#1d1d1f">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="7" rx="2"></rect><rect x="2" y="14" width="20" height="7" rx="2"></rect><path d="M6 6.5h.01M6 17.5h.01"></path></svg>
+      <span style="position:absolute;right:3px;bottom:3px;width:8px;height:8px;border-radius:50%;background:#34c759;border:2px solid #ebebed"></span></div>
+    <div style="width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#8e8e93;font-size:20px;font-weight:300">+</div>
+  </div>
+  <div style="width:240px;flex-shrink:0;display:flex;flex-direction:column;background:#f3f3f5;border-right:1px solid rgba(0,0,0,0.08)">
+    <div style="height:52px;flex-shrink:0;display:flex;align-items:center;gap:8px;padding:0 10px 0 16px"><div style="flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.25">
+      <span style="font-size:13px;font-weight:600">zeus</span><span style="font-size:11px;color:#6e6e73">192.168.1.20 · SFTP</span>
+    </div><span title="Find in files (⇧⌘F)" style="width:28px;height:28px;flex-shrink:0;border-radius:6px;display:flex;align-items:center;justify-content:center;color:#6e6e73;background:transparent"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg></span></div>
+    <div style="flex:1;overflow:hidden;padding:4px 10px">
+      <sc-for list="{{ rows }}" as="r" hint-placeholder-count="18">
+        <div style="height:24px;display:flex;align-items:center;gap:5px;padding-left:{{ r.pad }};padding-right:8px;border-radius:5px;font-size:13px;background:{{ r.bgL }};color:{{ r.fgL }}">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="{{ r.chevL }}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="opacity:{{ r.chevOp }};transform:{{ r.rot }}"><path d="m9 18 6-6-6-6"></path></svg>
+          <sc-if value="{{ r.isDir }}"><svg width="15" height="15" viewBox="0 0 24 24" fill="{{ r.dirFillL }}" stroke="{{ r.iconL }}" stroke-width="1.6" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg></sc-if>
+          <sc-if value="{{ r.isFile }}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="{{ r.fileL }}" stroke-width="1.6" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path></svg></sc-if>
+          <span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.name }}</span>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+  <div style="flex:1;min-width:0;display:flex;flex-direction:column">
+    <div style="height:52px;flex-shrink:0;display:flex;align-items:center;gap:12px;padding:0 14px 0 20px;border-bottom:1px solid rgba(0,0,0,0.08)">
+      <div style="flex:1;display:flex;align-items:center;gap:6px;font-size:13px;color:#6e6e73"><span>mediaserver</span><span>›</span><span style="color:#1d1d1f;font-weight:600">README</span></div>
+      <div style="width:200px;height:28px;display:flex;align-items:center;gap:6px;padding:0 8px;border-radius:7px;background:rgba(0,0,0,0.08);font-size:12px;color:#8e8e93">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg><span style="flex:1">Find in file</span><span>⌘F</span></div>
+      <div style="display:flex;padding:2px;border-radius:7px;background:rgba(0,0,0,0.06);font-size:12px"><span style="padding:3px 11px;border-radius:5px;background:#fff;box-shadow:0 0.5px 1.5px rgba(0,0,0,0.2)">Text</span><span style="padding:3px 11px;color:#3a3a3c">Hex</span></div><span title="Info" style="width:32px;height:32px;border-radius:6px;display:flex;align-items:center;justify-content:center;color:#6e6e73"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 16v-4M12 8h.01"></path></svg></span>
+      <span style="padding:4px 14px;border-radius:6px;background:#007aff;color:#fff;font-size:13px;font-weight:500">Save</span>
+    </div>
+    <div style="flex:1;min-height:0;overflow:hidden;padding:10px 0;font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:12.5px;line-height:21px">
+      <sc-for list="{{ lines }}" as="l" hint-placeholder-count="28">
+        <div style="display:grid;grid-template-columns:52px 1fr;background:{{ l.actL }}">
+          <span style="text-align:right;padding-right:18px;color:{{ l.numL }}">{{ l.n }}</span>
+          <span style="white-space:pre;font-style:{{ l.fs }}"><span style="color:{{ l.c1L }}">{{ l.a }}</span><span style="color:{{ l.c2L }}">{{ l.b }}</span></span>
+        </div>
+      </sc-for>
+    </div>
+    <div style="height:26px;flex-shrink:0;display:flex;align-items:center;gap:16px;padding:0 16px;border-top:1px solid rgba(0,0,0,0.08);font-size:11px;color:#8e8e93">
+      <span>Plain text</span><span style="flex:1"></span><span>Ln 1, Col 1</span><span>UTF-8</span><span>LF</span>
+    </div>
+  </div>
+  <div style="position:absolute;top:96px;left:50%;transform:translateX(-50%);width:540px;border-radius:12px;overflow:hidden;background:rgba(255,255,255,0.97);box-shadow:0 0 0 0.5px rgba(0,0,0,0.14),0 24px 60px rgba(0,0,0,0.22)">
+    <div style="height:50px;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid rgba(0,0,0,0.08);font-size:17px">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#6e6e73" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg><span>docker</span><span style="width:1.5px;height:20px;background:#007aff;margin-left:-8px"></span>
+    </div>
+    <div style="padding:6px">
+      <sc-for list="{{ palL }}" as="p" hint-placeholder-count="5">
+        <div style="height:34px;display:flex;align-items:center;gap:10px;padding:0 10px;border-radius:7px;background:{{ p.bg }};color:{{ p.fg }}">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="{{ p.icon }}"></path></svg>
+          <span style="font-size:13px">{{ p.name }}</span><span style="flex:1;font-size:12px;color:{{ p.sub }}">{{ p.path }}</span><span style="font-size:12px;color:{{ p.sub }}">{{ p.hint }}</span>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+</div>
+</div>
+
+<div id="4c" style="display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;gap:10px;align-items:center"><span style="font-size:12px;font-weight:600;background:#1d1d1f;color:#fff;padding:2px 8px;border-radius:5px">4c</span><span style="font-size:14px;color:#8e8e93">Find in files · light</span></div>
+<div style="position:relative;width:1100px;height:720px;border-radius:12px;overflow:hidden;display:flex;background:#fff;color:#1d1d1f;box-shadow:0 0 0 0.5px rgba(0,0,0,0.22),0 22px 56px rgba(0,0,0,0.2)">
+  <div style="width:60px;flex-shrink:0;display:flex;flex-direction:column;align-items:center;gap:8px;padding:16px 0;background:#ebebed;border-right:1px solid rgba(0,0,0,0.08)">
+    <div style="display:flex;gap:5px;margin-bottom:14px"><span style="width:9px;height:9px;border-radius:50%;background:#ff5f57"></span><span style="width:9px;height:9px;border-radius:50%;background:#febc2e"></span><span style="width:9px;height:9px;border-radius:50%;background:#28c840"></span></div>
+    <div style="width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#6e6e73">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M11.5 2.3a.5.5 0 0 1 .9 0l2.3 4.7 5.2.8a.5.5 0 0 1 .3.8l-3.8 3.7.9 5.2a.5.5 0 0 1-.7.5L12 15.6l-4.7 2.4a.5.5 0 0 1-.7-.5l.9-5.2-3.8-3.7a.5.5 0 0 1 .3-.8l5.2-.8Z"></path></svg></div>
+    <div style="width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#6e6e73">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10a2 2 0 0 1 .7-1.5l7-6a2 2 0 0 1 2.6 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg></div>
+    <div style="width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#6e6e73">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M2 20h20"></path></svg></div>
+    <div style="position:relative;width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.07);color:#1d1d1f">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="7" rx="2"></rect><rect x="2" y="14" width="20" height="7" rx="2"></rect><path d="M6 6.5h.01M6 17.5h.01"></path></svg>
+      <span style="position:absolute;right:3px;bottom:3px;width:8px;height:8px;border-radius:50%;background:#34c759;border:2px solid #ebebed"></span></div>
+    <div style="width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#8e8e93;font-size:20px;font-weight:300">+</div>
+  </div>
+  <div style="width:240px;flex-shrink:0;display:flex;flex-direction:column;background:#f3f3f5;border-right:1px solid rgba(0,0,0,0.08)">
+    <div style="height:52px;flex-shrink:0;display:flex;align-items:center;gap:8px;padding:0 10px 0 16px"><div style="flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.25">
+      <span style="font-size:13px;font-weight:600">zeus</span><span style="font-size:11px;color:#6e6e73">192.168.1.20 · SFTP</span>
+    </div><span title="Find in files (⇧⌘F)" style="width:28px;height:28px;flex-shrink:0;border-radius:6px;display:flex;align-items:center;justify-content:center;color:#007aff;background:rgba(0,122,255,0.12)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg></span></div>
+    <div style="flex:1;overflow:hidden;display:flex;flex-direction:column;gap:10px;padding:4px 10px">
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <div style="height:28px;display:flex;align-items:center;gap:6px;padding:0 8px;border-radius:7px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,0.1),0 0 0 3.5px rgba(0,122,255,0.35);font-size:13px">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8e8e93" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg><span style="flex:1">docker compose</span>
+          <span style="font-size:11px;color:#8e8e93;padding:1px 4px;border-radius:4px">Aa</span><span style="font-size:11px;color:#8e8e93;padding:1px 4px;border-radius:4px;font-family:'SF Mono',ui-monospace,monospace">.*</span>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:0 2px;font-size:11px;color:#8e8e93"><span>in ~/mediaserver</span><span>9 results · 3 files</span></div>
+      </div>
+      <sc-for list="{{ ff }}" as="g" hint-placeholder-count="3">
+        <div style="display:flex;flex-direction:column">
+          <div style="height:24px;display:flex;align-items:center;gap:6px;padding:0 6px;font-size:12px;font-weight:600">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#8e8e93" stroke-width="3" stroke-linecap="round" style="transform:rotate(90deg)"><path d="m9 18 6-6-6-6"></path></svg>
+            <span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ g.file }}</span><span style="font-weight:400;color:#8e8e93;font-size:11px">{{ g.count }}</span>
+          </div>
+          <sc-for list="{{ g.hits }}" as="m" hint-placeholder-count="2">
+            <div style="height:24px;display:flex;align-items:center;gap:8px;padding:0 6px 0 22px;border-radius:5px;font-size:12px;background:{{ m.bg }};color:{{ m.fg }}">
+              <span style="width:18px;text-align:right;color:{{ m.ln }};font-family:'SF Mono',ui-monospace,monospace;font-size:11px">{{ m.n }}</span>
+              <span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:'SF Mono',ui-monospace,monospace;font-size:11.5px">{{ m.pre }}<span style="background:{{ m.hl }};border-radius:2px">{{ m.hit }}</span>{{ m.post }}</span>
+            </div>
+          </sc-for>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+  <div style="flex:1;min-width:0;display:flex;flex-direction:column">
+    <div style="height:52px;flex-shrink:0;display:flex;align-items:center;gap:12px;padding:0 14px 0 20px;border-bottom:1px solid rgba(0,0,0,0.08)">
+      <div style="flex:1;display:flex;align-items:center;gap:6px;font-size:13px;color:#6e6e73"><span>mediaserver</span><span>›</span><span style="color:#1d1d1f;font-weight:600">README</span></div>
+      <div style="width:200px;height:28px;display:flex;align-items:center;gap:6px;padding:0 8px;border-radius:7px;background:rgba(0,0,0,0.08);font-size:12px;color:#8e8e93">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg><span style="flex:1">Find in file</span><span>⌘F</span></div>
+      <div style="display:flex;padding:2px;border-radius:7px;background:rgba(0,0,0,0.06);font-size:12px"><span style="padding:3px 11px;border-radius:5px;background:#fff;box-shadow:0 0.5px 1.5px rgba(0,0,0,0.2)">Text</span><span style="padding:3px 11px;color:#3a3a3c">Hex</span></div><span title="Info" style="width:32px;height:32px;border-radius:6px;display:flex;align-items:center;justify-content:center;color:#6e6e73"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 16v-4M12 8h.01"></path></svg></span>
+      <span style="padding:4px 14px;border-radius:6px;background:#007aff;color:#fff;font-size:13px;font-weight:500">Save</span>
+    </div>
+    <div style="flex:1;min-height:0;overflow:hidden;padding:10px 0;font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:12.5px;line-height:21px">
+      <sc-for list="{{ lines }}" as="l" hint-placeholder-count="28">
+        <div style="display:grid;grid-template-columns:52px 1fr;background:{{ l.actFF }}">
+          <span style="text-align:right;padding-right:18px;color:{{ l.numFF }}">{{ l.n }}</span>
+          <span style="white-space:pre;font-style:{{ l.fs }}"><span style="color:{{ l.c1L }}">{{ l.a }}</span><span style="color:{{ l.c2L }}">{{ l.b }}</span></span>
+        </div>
+      </sc-for>
+    </div>
+    <div style="height:26px;flex-shrink:0;display:flex;align-items:center;gap:16px;padding:0 16px;border-top:1px solid rgba(0,0,0,0.08);font-size:11px;color:#8e8e93">
+      <span>Plain text</span><span style="flex:1"></span><span>Ln 1, Col 1</span><span>UTF-8</span><span>LF</span>
+    </div>
+  </div>
+  </div>
+</div>
+
+<div id="4b" style="display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;gap:10px;align-items:center"><span style="font-size:12px;font-weight:600;background:#1d1d1f;color:#fff;padding:2px 8px;border-radius:5px">4b</span><span style="font-size:14px;color:#6e6e73">Rail + palette · dark</span></div>
+<div style="position:relative;width:1100px;height:720px;border-radius:12px;overflow:hidden;display:flex;background:#1e1e1e;color:#f5f5f7;box-shadow:0 0 0 0.5px rgba(0,0,0,0.6),0 22px 56px rgba(0,0,0,0.3)">
+  <div style="width:60px;flex-shrink:0;display:flex;flex-direction:column;align-items:center;gap:8px;padding:16px 0;background:#232325;border-right:1px solid rgba(255,255,255,0.07)">
+    <div style="display:flex;gap:5px;margin-bottom:14px"><span style="width:9px;height:9px;border-radius:50%;background:#ff5f57"></span><span style="width:9px;height:9px;border-radius:50%;background:#febc2e"></span><span style="width:9px;height:9px;border-radius:50%;background:#28c840"></span></div>
+    <div style="width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#98989d">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M11.5 2.3a.5.5 0 0 1 .9 0l2.3 4.7 5.2.8a.5.5 0 0 1 .3.8l-3.8 3.7.9 5.2a.5.5 0 0 1-.7.5L12 15.6l-4.7 2.4a.5.5 0 0 1-.7-.5l.9-5.2-3.8-3.7a.5.5 0 0 1 .3-.8l5.2-.8Z"></path></svg></div>
+    <div style="width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#98989d">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10a2 2 0 0 1 .7-1.5l7-6a2 2 0 0 1 2.6 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg></div>
+    <div style="width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#98989d">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M2 20h20"></path></svg></div>
+    <div style="position:relative;width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.1);color:#f5f5f7">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="7" rx="2"></rect><rect x="2" y="14" width="20" height="7" rx="2"></rect><path d="M6 6.5h.01M6 17.5h.01"></path></svg>
+      <span style="position:absolute;right:3px;bottom:3px;width:8px;height:8px;border-radius:50%;background:#30d158;border:2px solid #2c2c2e"></span></div>
+    <div style="width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#6e6e73;font-size:20px;font-weight:300">+</div>
+  </div>
+  <div style="width:240px;flex-shrink:0;display:flex;flex-direction:column;background:#262628;border-right:1px solid rgba(255,255,255,0.07)">
+    <div style="height:52px;flex-shrink:0;display:flex;align-items:center;gap:8px;padding:0 10px 0 16px"><div style="flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.25">
+      <span style="font-size:13px;font-weight:600">zeus</span><span style="font-size:11px;color:#98989d">192.168.1.20 · SFTP</span>
+    </div><span title="Find in files (⇧⌘F)" style="width:28px;height:28px;flex-shrink:0;border-radius:6px;display:flex;align-items:center;justify-content:center;color:#98989d;background:transparent"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg></span></div>
+    <div style="flex:1;overflow:hidden;padding:4px 10px">
+      <sc-for list="{{ rows }}" as="r" hint-placeholder-count="18">
+        <div style="height:24px;display:flex;align-items:center;gap:5px;padding-left:{{ r.pad }};padding-right:8px;border-radius:5px;font-size:13px;background:{{ r.bgD }};color:{{ r.fgD }}">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="{{ r.chevD }}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="opacity:{{ r.chevOp }};transform:{{ r.rot }}"><path d="m9 18 6-6-6-6"></path></svg>
+          <sc-if value="{{ r.isDir }}"><svg width="15" height="15" viewBox="0 0 24 24" fill="{{ r.dirFillD }}" stroke="{{ r.iconD }}" stroke-width="1.6" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg></sc-if>
+          <sc-if value="{{ r.isFile }}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="{{ r.fileD }}" stroke-width="1.6" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path></svg></sc-if>
+          <span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.name }}</span>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+  <div style="flex:1;min-width:0;display:flex;flex-direction:column">
+    <div style="height:52px;flex-shrink:0;display:flex;align-items:center;gap:12px;padding:0 14px 0 20px;border-bottom:1px solid rgba(255,255,255,0.07)">
+      <div style="flex:1;display:flex;align-items:center;gap:6px;font-size:13px;color:#98989d"><span>mediaserver</span><span>›</span><span style="color:#f5f5f7;font-weight:600">README</span></div>
+      <div style="width:200px;height:28px;display:flex;align-items:center;gap:6px;padding:0 8px;border-radius:7px;background:rgba(255,255,255,0.07);font-size:12px;color:#8e8e93">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg><span style="flex:1">Find in file</span><span>⌘F</span></div>
+      <div style="display:flex;padding:2px;border-radius:7px;background:rgba(255,255,255,0.07);font-size:12px"><span style="padding:3px 11px;border-radius:5px;background:#636366;color:#f5f5f7">Text</span><span style="padding:3px 11px;color:#aeaeb2">Hex</span></div><span title="Info" style="width:32px;height:32px;border-radius:6px;display:flex;align-items:center;justify-content:center;color:#aeaeb2"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 16v-4M12 8h.01"></path></svg></span>
+      <span style="padding:4px 14px;border-radius:6px;background:#0a84ff;color:#fff;font-size:13px;font-weight:500">Save</span>
+    </div>
+    <div style="flex:1;min-height:0;overflow:hidden;padding:10px 0;font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:12.5px;line-height:21px">
+      <sc-for list="{{ lines }}" as="l" hint-placeholder-count="28">
+        <div style="display:grid;grid-template-columns:52px 1fr;background:{{ l.actD }}">
+          <span style="text-align:right;padding-right:18px;color:{{ l.numD }}">{{ l.n }}</span>
+          <span style="white-space:pre;font-style:{{ l.fs }}"><span style="color:{{ l.c1D }}">{{ l.a }}</span><span style="color:{{ l.c2D }}">{{ l.b }}</span></span>
+        </div>
+      </sc-for>
+    </div>
+    <div style="height:26px;flex-shrink:0;display:flex;align-items:center;gap:16px;padding:0 16px;border-top:1px solid rgba(255,255,255,0.07);font-size:11px;color:#8e8e93">
+      <span>Plain text</span><span style="flex:1"></span><span>Ln 1, Col 1</span><span>UTF-8</span><span>LF</span>
+    </div>
+  </div>
+  <div style="position:absolute;top:96px;left:50%;transform:translateX(-50%);width:540px;border-radius:12px;overflow:hidden;background:rgba(44,44,46,0.96);box-shadow:0 0 0 0.5px rgba(255,255,255,0.15),0 24px 60px rgba(0,0,0,0.5)">
+    <div style="height:50px;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid rgba(255,255,255,0.08);font-size:17px">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#98989d" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg><span>docker</span><span style="width:1.5px;height:20px;background:#0a84ff;margin-left:-8px"></span>
+    </div>
+    <div style="padding:6px">
+      <sc-for list="{{ pal }}" as="p" hint-placeholder-count="5">
+        <div style="height:34px;display:flex;align-items:center;gap:10px;padding:0 10px;border-radius:7px;background:{{ p.bg }};color:{{ p.fg }}">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="{{ p.icon }}"></path></svg>
+          <span style="font-size:13px">{{ p.name }}</span><span style="flex:1;font-size:12px;color:{{ p.sub }}">{{ p.path }}</span><span style="font-size:12px;color:{{ p.sub }}">{{ p.hint }}</span>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+</div>
+</div>
+
+</div>
+</section>
+
+<section style="padding:72px;display:flex;flex-direction:column;gap:28px">
+<div style="display:flex;flex-direction:column;gap:6px;max-width:900px">
+<div style="font-size:28px;font-weight:600;letter-spacing:-0.01em">FolderPad — native</div>
+<div style="font-size:15px;color:#6e6e73">System font, source-list sidebar, unified toolbar. <a href="#3a">3a</a> split view, <a href="#3b">3b</a> rail + ⌘K palette, <a href="#3c">3c</a> empty state with Favorites.</div>
+</div>
+<div style="display:flex;flex-wrap:wrap;gap:56px;align-items:flex-start">
+
+<div id="3a" style="display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;gap:10px;align-items:center"><span style="font-size:12px;font-weight:600;background:#1d1d1f;color:#fff;padding:2px 8px;border-radius:5px">3a</span><span style="font-size:14px;color:#6e6e73">Split view · light</span></div>
+<div style="width:1100px;height:720px;border-radius:12px;overflow:hidden;display:flex;background:#fff;box-shadow:0 0 0 0.5px rgba(0,0,0,0.22),0 22px 56px rgba(0,0,0,0.2)">
+  <div style="width:260px;flex-shrink:0;display:flex;flex-direction:column;background:#f3f3f5;border-right:1px solid rgba(0,0,0,0.08)">
+    <div style="height:52px;flex-shrink:0;display:flex;align-items:center;gap:8px;padding:0 18px">
+      <span style="width:12px;height:12px;border-radius:50%;background:#ff5f57"></span><span style="width:12px;height:12px;border-radius:50%;background:#febc2e"></span><span style="width:12px;height:12px;border-radius:50%;background:#28c840"></span>
+    </div>
+    <div style="padding:0 10px 10px"><div style="height:28px;display:flex;align-items:center;gap:6px;padding:0 8px;border-radius:7px;background:rgba(0,0,0,0.05);font-size:13px;color:#8e8e93">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg><span>Filter</span></div></div>
+    <div style="flex:1;overflow:hidden;padding:0 10px">
+      <div style="padding:8px 8px 4px;font-size:11px;font-weight:600;color:#8e8e93">Favorites</div>
+      <div style="height:26px;display:flex;align-items:center;gap:7px;padding:0 8px;border-radius:5px;font-size:13px">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#007aff" stroke-width="1.6" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg>mediaserver</div>
+      <div style="padding:12px 8px 4px;display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:600;color:#8e8e93"><span>zeus</span><span style="font-size:15px;font-weight:400">+</span></div>
+      <sc-for list="{{ rows }}" as="r" hint-placeholder-count="18">
+        <div style="height:24px;display:flex;align-items:center;gap:5px;padding-left:{{ r.pad }};padding-right:8px;border-radius:5px;font-size:13px;background:{{ r.bgL }};color:{{ r.fgL }}">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="{{ r.chevL }}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="opacity:{{ r.chevOp }};transform:{{ r.rot }}"><path d="m9 18 6-6-6-6"></path></svg>
+          <sc-if value="{{ r.isDir }}"><svg width="15" height="15" viewBox="0 0 24 24" fill="{{ r.dirFillL }}" stroke="{{ r.iconL }}" stroke-width="1.6" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg></sc-if>
+          <sc-if value="{{ r.isFile }}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="{{ r.fileL }}" stroke-width="1.6" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path></svg></sc-if>
+          <span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.name }}</span>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+  <div style="flex:1;min-width:0;display:flex;flex-direction:column">
+    <div style="height:52px;flex-shrink:0;display:flex;align-items:center;gap:12px;padding:0 14px 0 20px;border-bottom:1px solid rgba(0,0,0,0.08)">
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.25">
+        <span style="font-size:13px;font-weight:600">README</span>
+        <span style="font-size:11px;color:#8e8e93">zeus › mediaserver · 1.1 KB</span>
+      </div>
+      <div style="display:flex;padding:2px;border-radius:7px;background:rgba(0,0,0,0.06);font-size:12px">
+        <span style="padding:3px 12px;border-radius:5px;background:#fff;box-shadow:0 0.5px 1.5px rgba(0,0,0,0.2)">Text</span><span style="padding:3px 12px;color:#3a3a3c">Hex</span>
+      </div>
+      <span style="padding:4px 14px;border-radius:6px;background:#007aff;color:#fff;font-size:13px;font-weight:500">Save</span>
+    </div>
+    <div style="flex:1;min-height:0;overflow:hidden;padding:10px 0;font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:12.5px;line-height:21px">
+      <sc-for list="{{ lines }}" as="l" hint-placeholder-count="28">
+        <div style="display:grid;grid-template-columns:52px 1fr;background:{{ l.actL }}">
+          <span style="text-align:right;padding-right:18px;color:{{ l.numL }}">{{ l.n }}</span>
+          <span style="white-space:pre;font-style:{{ l.fs }}"><span style="color:{{ l.c1L }}">{{ l.a }}</span><span style="color:{{ l.c2L }}">{{ l.b }}</span></span>
+        </div>
+      </sc-for>
+    </div>
+    <div style="height:26px;flex-shrink:0;display:flex;align-items:center;gap:16px;padding:0 16px;border-top:1px solid rgba(0,0,0,0.08);font-size:11px;color:#8e8e93">
+      <span style="display:flex;align-items:center;gap:5px"><span style="width:6px;height:6px;border-radius:50%;background:#34c759"></span>zeus</span><span style="flex:1"></span><span>Ln 1, Col 1</span><span>UTF-8</span><span>LF</span>
+    </div>
+  </div>
+</div>
+</div>
+
+<div id="3b" style="display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;gap:10px;align-items:center"><span style="font-size:12px;font-weight:600;background:#1d1d1f;color:#fff;padding:2px 8px;border-radius:5px">3b</span><span style="font-size:14px;color:#6e6e73">Rail + palette · dark</span></div>
+<div style="position:relative;width:1100px;height:720px;border-radius:12px;overflow:hidden;display:flex;background:#1e1e1e;color:#f5f5f7;box-shadow:0 0 0 0.5px rgba(0,0,0,0.6),0 22px 56px rgba(0,0,0,0.3)">
+  <div style="width:60px;flex-shrink:0;display:flex;flex-direction:column;align-items:center;gap:8px;padding:16px 0;background:#232325;border-right:1px solid rgba(255,255,255,0.07)">
+    <div style="display:flex;gap:5px;margin-bottom:14px"><span style="width:9px;height:9px;border-radius:50%;background:#ff5f57"></span><span style="width:9px;height:9px;border-radius:50%;background:#febc2e"></span><span style="width:9px;height:9px;border-radius:50%;background:#28c840"></span></div>
+    <div style="width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#98989d">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M11.5 2.3a.5.5 0 0 1 .9 0l2.3 4.7 5.2.8a.5.5 0 0 1 .3.8l-3.8 3.7.9 5.2a.5.5 0 0 1-.7.5L12 15.6l-4.7 2.4a.5.5 0 0 1-.7-.5l.9-5.2-3.8-3.7a.5.5 0 0 1 .3-.8l5.2-.8Z"></path></svg></div>
+    <div style="width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#98989d">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10a2 2 0 0 1 .7-1.5l7-6a2 2 0 0 1 2.6 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg></div>
+    <div style="width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#98989d">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M2 20h20"></path></svg></div>
+    <div style="position:relative;width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.1);color:#f5f5f7">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="7" rx="2"></rect><rect x="2" y="14" width="20" height="7" rx="2"></rect><path d="M6 6.5h.01M6 17.5h.01"></path></svg>
+      <span style="position:absolute;right:3px;bottom:3px;width:8px;height:8px;border-radius:50%;background:#30d158;border:2px solid #2c2c2e"></span></div>
+    <div style="width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#6e6e73;font-size:20px;font-weight:300">+</div>
+  </div>
+  <div style="width:240px;flex-shrink:0;display:flex;flex-direction:column;background:#262628;border-right:1px solid rgba(255,255,255,0.07)">
+    <div style="height:52px;flex-shrink:0;display:flex;align-items:center;gap:8px;padding:0 10px 0 16px"><div style="flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.25">
+      <span style="font-size:13px;font-weight:600">zeus</span><span style="font-size:11px;color:#98989d">192.168.1.20 · SFTP</span>
+    </div><span title="Find in files (⇧⌘F)" style="width:28px;height:28px;flex-shrink:0;border-radius:6px;display:flex;align-items:center;justify-content:center;color:#98989d;background:transparent"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg></span></div>
+    <div style="flex:1;overflow:hidden;padding:4px 10px">
+      <sc-for list="{{ rows }}" as="r" hint-placeholder-count="18">
+        <div style="height:24px;display:flex;align-items:center;gap:5px;padding-left:{{ r.pad }};padding-right:8px;border-radius:5px;font-size:13px;background:{{ r.bgD }};color:{{ r.fgD }}">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="{{ r.chevD }}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="opacity:{{ r.chevOp }};transform:{{ r.rot }}"><path d="m9 18 6-6-6-6"></path></svg>
+          <sc-if value="{{ r.isDir }}"><svg width="15" height="15" viewBox="0 0 24 24" fill="{{ r.dirFillD }}" stroke="{{ r.iconD }}" stroke-width="1.6" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg></sc-if>
+          <sc-if value="{{ r.isFile }}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="{{ r.fileD }}" stroke-width="1.6" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path></svg></sc-if>
+          <span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.name }}</span>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+  <div style="flex:1;min-width:0;display:flex;flex-direction:column">
+    <div style="height:52px;flex-shrink:0;display:flex;align-items:center;gap:12px;padding:0 14px 0 20px;border-bottom:1px solid rgba(255,255,255,0.07)">
+      <div style="flex:1;display:flex;align-items:center;gap:6px;font-size:13px;color:#98989d"><span>mediaserver</span><span>›</span><span style="color:#f5f5f7;font-weight:600">README</span></div>
+      <div style="width:200px;height:28px;display:flex;align-items:center;gap:6px;padding:0 8px;border-radius:7px;background:rgba(255,255,255,0.07);font-size:12px;color:#8e8e93">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg><span style="flex:1">Find in file</span><span>⌘F</span></div>
+      <div style="display:flex;padding:2px;border-radius:7px;background:rgba(255,255,255,0.07);font-size:12px"><span style="padding:3px 11px;border-radius:5px;background:#636366;color:#f5f5f7">Text</span><span style="padding:3px 11px;color:#aeaeb2">Hex</span></div><span title="Info" style="width:32px;height:32px;border-radius:6px;display:flex;align-items:center;justify-content:center;color:#aeaeb2"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 16v-4M12 8h.01"></path></svg></span>
+      <span style="padding:4px 14px;border-radius:6px;background:#0a84ff;color:#fff;font-size:13px;font-weight:500">Save</span>
+    </div>
+    <div style="flex:1;min-height:0;overflow:hidden;padding:10px 0;font-family:'SF Mono',ui-monospace,Menlo,monospace;font-size:12.5px;line-height:21px">
+      <sc-for list="{{ lines }}" as="l" hint-placeholder-count="28">
+        <div style="display:grid;grid-template-columns:52px 1fr;background:{{ l.actD }}">
+          <span style="text-align:right;padding-right:18px;color:{{ l.numD }}">{{ l.n }}</span>
+          <span style="white-space:pre;font-style:{{ l.fs }}"><span style="color:{{ l.c1D }}">{{ l.a }}</span><span style="color:{{ l.c2D }}">{{ l.b }}</span></span>
+        </div>
+      </sc-for>
+    </div>
+    <div style="height:26px;flex-shrink:0;display:flex;align-items:center;gap:16px;padding:0 16px;border-top:1px solid rgba(255,255,255,0.07);font-size:11px;color:#8e8e93">
+      <span>Plain text</span><span style="flex:1"></span><span>Ln 1, Col 1</span><span>UTF-8</span><span>LF</span>
+    </div>
+  </div>
+  <div style="position:absolute;top:96px;left:50%;transform:translateX(-50%);width:540px;border-radius:12px;overflow:hidden;background:rgba(44,44,46,0.96);box-shadow:0 0 0 0.5px rgba(255,255,255,0.15),0 24px 60px rgba(0,0,0,0.5)">
+    <div style="height:50px;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid rgba(255,255,255,0.08);font-size:17px">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#98989d" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg><span>docker</span><span style="width:1.5px;height:20px;background:#0a84ff;margin-left:-8px"></span>
+    </div>
+    <div style="padding:6px">
+      <sc-for list="{{ pal }}" as="p" hint-placeholder-count="5">
+        <div style="height:34px;display:flex;align-items:center;gap:10px;padding:0 10px;border-radius:7px;background:{{ p.bg }};color:{{ p.fg }}">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="{{ p.icon }}"></path></svg>
+          <span style="font-size:13px">{{ p.name }}</span><span style="flex:1;font-size:12px;color:{{ p.sub }}">{{ p.path }}</span><span style="font-size:12px;color:{{ p.sub }}">{{ p.hint }}</span>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+</div>
+</div>
+
+<div id="3c" style="display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;gap:10px;align-items:center"><span style="font-size:12px;font-weight:600;background:#1d1d1f;color:#fff;padding:2px 8px;border-radius:5px">3c</span><span style="font-size:14px;color:#6e6e73">Empty state · light</span></div>
+<div style="width:1100px;height:720px;border-radius:12px;overflow:hidden;display:flex;background:#fff;box-shadow:0 0 0 0.5px rgba(0,0,0,0.22),0 22px 56px rgba(0,0,0,0.2)">
+  <div style="width:260px;flex-shrink:0;display:flex;flex-direction:column;background:#f3f3f5;border-right:1px solid rgba(0,0,0,0.08)">
+    <div style="height:52px;flex-shrink:0;display:flex;align-items:center;gap:8px;padding:0 18px">
+      <span style="width:12px;height:12px;border-radius:50%;background:#ff5f57"></span><span style="width:12px;height:12px;border-radius:50%;background:#febc2e"></span><span style="width:12px;height:12px;border-radius:50%;background:#28c840"></span>
+    </div>
+    <div style="padding:0 10px;display:flex;flex-direction:column">
+      <div style="padding:8px 8px 4px;font-size:11px;font-weight:600;color:#8e8e93">Favorites</div>
+      <div style="padding:2px 8px 6px;font-size:12px;color:#8e8e93;line-height:1.4">Hover a file or folder and click ☆ to pin it.</div>
+      <div style="padding:14px 8px 4px;display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:600;color:#8e8e93"><span>Connections</span><span style="font-size:15px;font-weight:400">+</span></div>
+      <sc-for list="{{ conns }}" as="c" hint-placeholder-count="3">
+        <div style="height:28px;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:5px;font-size:13px">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#007aff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="{{ c.icon }}"></path></svg>
+          <span style="flex:1">{{ c.name }}</span>
+          <span style="width:6px;height:6px;border-radius:50%;background:{{ c.dot }}"></span>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+  <div style="flex:1;min-width:0;display:flex;flex-direction:column">
+    <div style="height:52px;flex-shrink:0;display:flex;align-items:center;padding:0 20px;border-bottom:1px solid rgba(0,0,0,0.08);font-size:13px;font-weight:600;color:#8e8e93">No file selected</div>
+    <div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px">
+      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#c7c7cc" stroke-width="1.2" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path></svg>
+      <span style="font-size:15px;font-weight:500;color:#3a3a3c;margin-top:4px">Select a file on the left</span>
+      <span style="font-size:12px;color:#8e8e93">or press ⌘K to search</span>
+    </div>
+  </div>
+</div>
+</div>
+
+</div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+const D = n => ({ name: n, dir: true });
+const Fi = n => ({ name: n });
+const TREE = [D('.config'), D('.ssh'), D('Desktop'), D('Documents'), D('Downloads'),
+  { name: 'mediaserver', dir: true, open: true, kids: ['.env','clean_old_docker_images.sh','docker-compose.yml','fix_dates.sh','immich-db-backup-2026-04-18.sql','README','upgrade.sh'].map(Fi) },
+  D('Music'), D('Pictures'), D('Public'), D('rtl8812au'), D('snap'), D('Videos'), D('whisper'), Fi('.bashrc')];
+const README = `Jellyfin — http://<server-ip>:8096
+
+Open in browser, follow the setup wizard
+Add libraries
+  Movies   → /media/movies
+  TV Shows → /media/tvshows
+  Music    → /media/music
+Jellyfin will scan and auto-match metadata from TheMovieDB / TheTVDB
+Install the Jellyfin app on your devices (iOS, Android, Apple TV, etc.)
+
+Immich — http://<server-ip>:2283
+
+Open in browser — first user to register becomes the admin
+On your iPhone
+  Install the Immich app from the App Store
+  Server URL http://<server-ip>:2283
+  Enable Background Backup (cloud icon top-right)
+
+cd ~/mediaserver
+
+# Stop everything
+docker compose down
+
+# Update all images to latest
+docker compose pull
+docker compose up -d
+
+# View logs for a specific service
+docker compose logs -f jellyfin
+docker compose logs -f immich-server`;
+const FILE = 'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7ZM14 2v4a2 2 0 0 0 2 2h4';
+const TERM = 'm4 17 6-6-6-6M12 19h8';
+
+class Component extends DCLogic {
+  renderVals() {
+    const rows = [];
+    const push = (n, depth) => {
+      const sel = n.name === 'README';
+      rows.push({
+        name: n.name, pad: (6 + depth * 16) + 'px', isDir: !!n.dir, isFile: !n.dir,
+        chevOp: n.dir ? 1 : 0, rot: n.open ? 'rotate(90deg)' : 'none',
+        bgL: sel ? '#007aff' : 'transparent', fgL: sel ? '#fff' : '#1d1d1f', chevL: '#8e8e93',
+        iconL: '#3d9bff', dirFillL: 'rgba(61,155,255,0.18)', fileL: sel ? '#fff' : '#8e8e93',
+        bgD: sel ? 'rgba(255,255,255,0.12)' : 'transparent', fgD: '#f5f5f7', chevD: '#6e6e73',
+        iconD: '#64a8ff', dirFillD: 'rgba(100,168,255,0.2)', fileD: sel ? '#f5f5f7' : '#8e8e93'
+      });
+      if (n.open) n.kids.forEach(k => push(k, depth + 1));
+    };
+    TREE.forEach(n => push(n, 0));
+
+    const lines = README.split('\n').map((t, i) => {
+      const L = { n: i + 1, a: t, b: '', fs: 'normal',
+        c1L: '#1d1d1f', c2L: '#1d1d1f', c1D: '#e5e5ea', c2D: '#e5e5ea',
+        actL: i === 0 ? 'rgba(0,122,255,0.06)' : 'transparent', actD: i === 0 ? 'rgba(255,255,255,0.05)' : 'transparent',
+        numL: i === 0 ? '#3a3a3c' : '#c7c7cc', numD: i === 0 ? '#e5e5ea' : '#545458' };
+      const first = t.split(' ')[0];
+      if (t.startsWith('#')) Object.assign(L, { fs: 'italic', c1L: '#8e8e93', c1D: '#7c7c80' });
+      else if (first === 'docker' || first === 'cd') Object.assign(L, { a: first, b: t.slice(first.length), c1L: '#ad3da4', c1D: '#ff7ab2' });
+      else if (t.includes(' — http')) { const k = t.indexOf(' — '); Object.assign(L, { a: t.slice(0, k), b: t.slice(k), c2L: '#0f68a0', c2D: '#6bdfff' }); }
+      return L;
+    });
+
+    const pal = [
+      { name: 'docker-compose.yml', path: '~/mediaserver', hint: '↩', icon: FILE },
+      { name: 'clean_old_docker_images.sh', path: '~/mediaserver', hint: '', icon: FILE },
+      { name: 'docker-ce.list', path: '/etc/apt/sources.list.d', hint: '', icon: FILE },
+      { name: 'Search “docker” in contents', path: '', hint: '⇧⌘F', icon: TERM },
+      { name: 'Reveal in sidebar', path: '', hint: '', icon: TERM }
+    ].map((p, i) => ({ ...p, bg: i === 0 ? '#0a84ff' : 'transparent', fg: '#f5f5f7', sub: i === 0 ? 'rgba(255,255,255,0.75)' : '#98989d' }));
+
+    const conns = [
+      { name: 'burak', icon: 'M3 10a2 2 0 0 1 .7-1.5l7-6a2 2 0 0 1 2.6 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', dot: 'transparent' },
+      { name: 'Computer', icon: 'M5 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM2 20h20', dot: 'transparent' },
+      { name: 'zeus', icon: 'M4 3h16a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM4 14h16a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2Z', dot: '#34c759' }
+    ];
+    const palL = pal.map((p, i) => ({ ...p, bg: i === 0 ? '#007aff' : 'transparent', fg: i === 0 ? '#fff' : '#1d1d1f', sub: i === 0 ? 'rgba(255,255,255,0.8)' : '#8e8e93' }));
+    const ln = t => README.split('\n').indexOf(t) + 1;
+    lines.forEach(L => { const on = L.n === 22; L.actFF = on ? 'rgba(255,204,0,0.22)' : 'transparent'; L.numFF = on ? '#3a3a3c' : '#c7c7cc'; });
+    const H = (n, pre, hit, post, sel) => ({ n, pre, hit, post, bg: sel ? '#007aff' : 'transparent', fg: sel ? '#fff' : '#3a3a3c', ln: sel ? 'rgba(255,255,255,0.75)' : '#aeaeb2', hl: sel ? 'rgba(255,255,255,0.28)' : 'rgba(255,204,0,0.45)' });
+    const ff = [
+      { file: 'README', count: '4', hits: [H(22, '', 'docker compose', ' down', true), H(25, '', 'docker compose', ' pull'), H(26, '', 'docker compose', ' up -d'), H(29, '', 'docker compose', ' logs -f jellyfin')] },
+      { file: 'upgrade.sh', count: '3', hits: [H(4, '', 'docker compose', ' pull'), H(5, '', 'docker compose', ' up -d'), H(9, 'echo "run ', 'docker compose', ' ps"')] },
+      { file: 'fix_dates.sh', count: '2', hits: [H(12, '', 'docker compose', ' exec immich-server \\'), H(18, '', 'docker compose', ' restart')] }
+    ];
+    return { rows, lines, pal, palL, conns, ff };
+  }
+}
+</script>
+</body>
+</html>
