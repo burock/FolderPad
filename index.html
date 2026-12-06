@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FolderPad</title>
+    <script type="module" src="/src/main.ts" defer></script>
+  </head>
+  <body>
+    <div id="app">
+      <nav id="rail">
+        <div id="traffic" data-tauri-drag-region></div>
+        <div id="rail-items"></div>
+      </nav>
+      <aside id="sidebar">
+        <header id="side-head" data-tauri-drag-region>
+          <div class="titles" data-tauri-drag-region><div id="side-title"></div><div id="side-sub"></div></div>
+          <button id="fif-btn" class="icon-btn" title="Find in files (⇧⌘F)"></button>
+        </header>
+        <div id="trees"></div>
+        <div id="search-panel" hidden>
+          <div id="fif-field"><input id="fif-q" placeholder="Search in files" spellcheck="false" />
+            <button id="fif-case" title="Match case">Aa</button><button id="fif-regex" title="Regular expression">.*</button></div>
+          <div id="fif-meta"><span id="fif-scope"></span><span id="fif-count"></span></div>
+          <div id="fif-results"></div>
+        </div>
+      </aside>
+      <section id="editor-col">
+        <header id="toolbar" data-tauri-drag-region>
+          <div id="crumbs" data-tauri-drag-region></div>
+          <label id="find-field" hidden><span id="find-ic"></span><input id="find-q" placeholder="Find in file" spellcheck="false" /><span id="find-count"></span><kbd>⌘F</kbd></label>
+          <div id="seg" hidden><button id="seg-text">Text</button><button id="seg-hex">Hex</button></div>
+          <button id="info" class="icon-btn lg" title="File info (⌘I)" hidden></button>
+          <button id="save" hidden disabled>Save</button>
+        </header>
+        <div id="tabs" hidden></div>
+        <div id="replace-bar" hidden>
+          <input id="repl-q" placeholder="Replace with" spellcheck="false" />
+          <button id="repl-one">Replace</button><button id="repl-all">Replace All</button><button id="repl-close" class="icon-btn" title="Close"></button>
+        </div>
+        <div id="content"></div>
+        <footer id="status"><span id="st-left"></span><span class="spacer"></span><span id="st-pos"></span><span id="st-enc"></span><span id="st-eol"></span></footer>
+        <div id="info-pop" hidden></div>
+      </section>
+    </div>
+
+    <div id="palette" hidden>
+      <div id="pal-box">
+        <div id="pal-input"><span id="pal-ic"></span><input id="pal-q" placeholder="Go to file or run a command…" spellcheck="false" /></div>
+        <div id="pal-results"></div>
+      </div>
+    </div>
+    <div id="ctx" hidden></div>
+
+    <dialog id="ask-dialog">
+      <form method="dialog" id="ask-form">
+        <h3 id="ask-title"></h3>
+        <p id="ask-msg"></p>
+        <input id="ask-input" type="password" />
+        <label id="ask-remember-row" class="check"><input type="checkbox" id="ask-remember" /> Save in system keychain</label>
+        <div class="row"><button type="button" id="ask-cancel">Cancel</button><button id="ask-ok" value="ok" class="primary">OK</button></div>
+      </form>
+    </dialog>
+    <dialog id="conn-dialog">
+      <form method="dialog" id="conn-form">
+        <h3>SFTP connection</h3>
+        <label>Name <input name="name" placeholder="My server" /></label>
+        <label>Host <input name="host" required /></label>
+        <label>Port <input name="port" type="number" value="22" required /></label>
+        <label>User <input name="user" required /></label>
+        <label>Password <input name="password" type="password" placeholder="saved in system keychain (optional)" /></label>
+        <label>Private key path <input name="key" placeholder="~/.ssh/id_ed25519 (optional)" /></label>
+        <label>Start path <input name="path" placeholder="(home)" /></label>
+        <div class="row"><button value="cancel" type="button" id="conn-cancel">Cancel</button><button value="ok" class="primary">Save</button></div>
+      </form>
+    </dialog>
+  </body>
+</html>

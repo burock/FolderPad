@@ -1,0 +1,892 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import * as ed from "./editor";
+import type { EditorState } from "@codemirror/state";
+import { icon } from "./icons";
+import "./styles.css";
+
+type Entry = { name: string; path: string; is_dir: boolean; size: number };
+type Info = { size: number; binary: boolean; encoding: string };
+type SavedConn = { id: string; name: string; host: string; port: number; user: string; key: string; path: string };
+type Status = "connected" | "connecting" | "error";
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", html = "") => { const e = document.createElement(tag); if (cls) e.className = cls; if (html) e.innerHTML = html; return e; };
+const isMac = /Mac/i.test(navigator.platform);
+document.documentElement.dataset.os = isMac ? "mac" : /Win/i.test(navigator.platform) ? "win" : "linux";
+/** Show shortcuts the way the platform writes them: ⇧⌘F on macOS, Ctrl+Shift+F elsewhere. */
+const key = (s: string) => (isMac ? s : s.replace("⇧⌘", "Ctrl+Shift+").replace("⌘", "Ctrl+"));
+const content = $("content");
+const TEXT_LIMIT = 10 * 1024 * 1024;
+const ROW = 18, BYTES = 16, CHUNK = 64 * 1024;
+const fmtSize = (n: number) => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : n < 1073741824 ? (n / 1048576).toFixed(1) + " MB" : (n / 1073741824).toFixed(2) + " GB";
+
+// ======================= connections =======================
+const saved: SavedConn[] = JSON.parse(localStorage.getItem("conns") || "[]");
+saved.forEach(c => { c.id ||= crypto.randomUUID(); delete (c as any).password; });
+const persist = () => localStorage.setItem("conns", JSON.stringify(saved));
+const live = new Map<string, string>();          // saved conn id -> backend connection id
+const inflight = new Map<string, Promise<string>>();
+const status = new Map<string, Status>();
+let homePath = "";
+const isWin = () => /^[A-Za-z]:|\\/.test(homePath);
+const sepOf = (p: string) => (p.includes("\\") && !p.includes("/") ? "\\" : "/");
+
+function ensureConn(key: string): Promise<string> {
+  if (key === "local") return Promise.resolve("local");
+  const have = live.get(key); if (have) return Promise.resolve(have);
+  let p = inflight.get(key); if (p) return p;
+  const c = saved.find(s => s.id === key);
+  if (!c) return Promise.reject("This connection was removed");
+  status.set(key, "connecting"); renderRail();
+  p = connectWithPrompts(c)
+    .then(id => { live.set(key, id); status.set(key, "connected"); return id; })
+    .catch(e => { status.set(key, "error"); throw e; })
+    .finally(() => { inflight.delete(key); renderRail(); updateStatusBar(); });
+  inflight.set(key, p);
+  return p;
+}
+const connLabel = (key: string) => { const c = saved.find(s => s.id === key); return key === "local" ? "This computer" : c ? c.name || `${c.user}@${c.host}` : key; };
+
+// ---- themed prompts ----
+const askDlg = $<HTMLDialogElement>("ask-dialog");
+let askRemember = false;
+function ask(title: string, msg: string, opts: { secret?: boolean; input?: boolean; remember?: boolean; value?: string } = {}): Promise<string | null> {
+  $("ask-title").textContent = title; $("ask-msg").textContent = msg;
+  const inp = $<HTMLInputElement>("ask-input"); inp.hidden = !opts.input; inp.value = opts.value ?? ""; inp.type = opts.secret ? "password" : "text";
+  const rem = $<HTMLInputElement>("ask-remember"); $("ask-remember-row").hidden = !opts.remember; rem.checked = !!opts.remember;
+  return new Promise(res => {
+    let result: string | null = null;
+    $("ask-ok").onclick = () => { result = opts.input ? inp.value : "ok"; askRemember = rem.checked; };
+    $("ask-cancel").onclick = () => askDlg.close();
+    askDlg.onclose = () => res(result);
+    askDlg.showModal(); if (opts.input) inp.focus();
+  });
+}
+const secretGet = (account: string) => invoke<string | null>("secret_get", { account });
+const secretSet = (account: string, secret: string) => invoke("secret_set", { account, secret });
+const secretDel = (account: string) => invoke("secret_delete", { account });
+
+async function connectWithPrompts(c: SavedConn): Promise<string> {
+  const pwAcct = `${c.id}:password`, ppAcct = `${c.id}:passphrase`;
+  let password: string | null = null, passphrase: string | null = null, trust: string | null = null;
+  let store = false;
+  if (c.key) passphrase = await secretGet(ppAcct);
+  else {
+    password = await secretGet(pwAcct);
+    if (password === null) {
+      password = await ask("Password", `${c.user}@${c.host}`, { input: true, secret: true, remember: true });
+      if (password === null) throw "Cancelled";
+      store = askRemember;
+    }
+  }
+  for (;;) {
+    try {
+      const id = await invoke<string>("connect_sftp", { host: c.host, port: c.port, user: c.user, password, keyPath: c.key || null, passphrase, trust });
+      if (store && password !== null) await secretSet(pwAcct, password);
+      if (store && passphrase !== null) await secretSet(ppAcct, passphrase);
+      return id;
+    } catch (e) {
+      const s = String(e);
+      if (s.startsWith("HOSTKEY_UNKNOWN:")) {
+        const fp = s.split(":")[1];
+        const ok = await ask("Unknown host", `The authenticity of ${c.host} can't be established.\nSHA-256 fingerprint:\n${fp}\nTrust this host?`);
+        if (ok === null) throw "Host not trusted";
+        trust = fp; continue;
+      }
+      if (s.startsWith("password auth")) {
+        await secretDel(pwAcct);
+        const pw = await ask("Password rejected", `${c.user}@${c.host} — enter the password again`, { input: true, secret: true, remember: true });
+        if (pw === null) throw s;
+        password = pw; store = askRemember; continue;
+      }
+      if (s.startsWith("key auth")) {
+        if (passphrase !== null) await secretDel(ppAcct);
+        const pp = await ask("Key passphrase", `${c.key}${passphrase !== null ? "\n(the saved passphrase didn't work)" : ""}`, { input: true, secret: true, remember: true });
+        if (pp === null) throw s;
+        passphrase = pp; store = askRemember; continue;
+      }
+      throw e;
+    }
+  }
+}
+const homeOf = (id: string) => invoke<string>("home_dir", { id });
+
+// ======================= favorites =======================
+type Fav = { conn: string; path: string; name: string; is_dir: boolean };
+let favs: Fav[] = JSON.parse(localStorage.getItem("favs") || "[]");
+const isFav = (conn: string, path: string) => favs.some(f => f.conn === conn && f.path === path);
+const starRefreshers = new Set<() => void>();
+function toggleFav(f: Fav) {
+  const i = favs.findIndex(x => x.conn === f.conn && x.path === f.path);
+  if (i >= 0) favs.splice(i, 1); else favs.push(f);
+  localStorage.setItem("favs", JSON.stringify(favs));
+  if (rail === "fav") buildView("fav"); // rebuild the pinned list
+  for (const r of starRefreshers) r();
+}
+function addStar(row: HTMLElement, f: Fav) {
+  const s = el("button", "star", icon("star", 13, 1.8));
+  const refresh = () => { if (!s.isConnected) { starRefreshers.delete(refresh); return; } const on = isFav(f.conn, f.path); s.classList.toggle("on", on); s.title = on ? "Remove from Favorites" : "Add to Favorites"; };
+  s.onclick = ev => { ev.stopPropagation(); toggleFav(f); };
+  row.append(s); starRefreshers.add(refresh); queueMicrotask(refresh);
+}
+
+// ======================= rail & sidebar =======================
+type RailKey = string; // "fav" | "home" | "computer" | saved conn id
+let rail: RailKey = "home";
+const views = new Map<RailKey, HTMLElement>();
+const trees = $("trees");
+
+function renderRail() {
+  const box = $("rail-items"); box.textContent = "";
+  const item = (key: string, ic: string, title: string, st?: Status) => {
+    const b = el("button", "rail-item" + (rail === key ? " on" : ""), icon(ic, 18, 1.6));
+    b.title = title;
+    if (st) b.append(el("span", "dot " + (st === "connected" ? "" : st)));
+    b.onclick = () => showRail(key);
+    box.append(b);
+  };
+  item("fav", "star", "Favorites");
+  item("home", "house", homePath.split(/[\\/]/).filter(Boolean).pop() || "Home");
+  item("computer", "laptop", "Computer");
+  for (const c of saved) {
+    const b = el("button", "rail-item" + (rail === c.id ? " on" : ""), icon("server", 18, 1.6));
+    b.title = `${c.name || c.host} — ${c.user}@${c.host}`;
+    const st = status.get(c.id); if (st) b.append(el("span", "dot " + (st === "connected" ? "" : st)));
+    b.onclick = () => showRail(c.id);
+    b.oncontextmenu = ev => { ev.preventDefault(); showCtx(ev, [["Remove connection", () => removeConn(c)]]); };
+    box.append(b);
+  }
+  const add = el("button", "rail-item rail-add", icon("plus", 20, 1.4)); add.title = "Add connection";
+  add.onclick = () => $<HTMLDialogElement>("conn-dialog").showModal();
+  box.append(add);
+}
+
+function removeConn(c: SavedConn) {
+  const id = live.get(c.id); if (id) invoke("disconnect", { id });
+  live.delete(c.id); status.delete(c.id);
+  secretDel(`${c.id}:password`); secretDel(`${c.id}:passphrase`);
+  saved.splice(saved.indexOf(c), 1); persist();
+  favs = favs.filter(f => f.conn !== c.id); localStorage.setItem("favs", JSON.stringify(favs));
+  views.get(c.id)?.remove(); views.delete(c.id);
+  if (rail === c.id) showRail("home"); else renderRail();
+}
+
+function railRoot(key: RailKey): { conn: string; path: () => Promise<string> } {
+  if (key === "home") return { conn: "local", path: async () => homePath };
+  if (key === "computer") return { conn: "local", path: async () => (isWin() ? "" : "/") };
+  const c = saved.find(s => s.id === key)!;
+  return { conn: key, path: async () => c.path || homeOf(await ensureConn(key)) };
+}
+
+function setHeader(key: RailKey) {
+  let t = "", s = "";
+  if (key === "fav") { t = "Favorites"; s = "Pinned items"; }
+  else if (key === "home") { t = homePath.split(/[\\/]/).filter(Boolean).pop() || "Home"; s = homePath; }
+  else if (key === "computer") { t = "Computer"; s = "Local volumes"; }
+  else { const c = saved.find(x => x.id === key); if (c) { t = c.name || c.host; s = `${c.host} · SFTP`; } }
+  $("side-title").textContent = t; $("side-sub").textContent = s;
+}
+
+function showRail(key: RailKey) {
+  rail = key; setSearchMode(false);
+  renderRail(); setHeader(key);
+  for (const [k, v] of views) v.hidden = k !== key;
+  if (!views.has(key) || views.get(key)!.dataset.failed) buildView(key);
+}
+
+async function buildView(key: RailKey) {
+  views.get(key)?.remove();
+  const v = el("div", "view"); v.hidden = key !== rail; trees.append(v); views.set(key, v);
+  if (key === "fav") {
+    if (!favs.length) { v.append(el("div", "hint", "Hover a file or folder and click ☆ to pin it.")); return; }
+    for (const f of favs) { const r = makeRow({ name: f.name, path: f.path, is_dir: f.is_dir }, f.conn, 0); r.row.title = `${connLabel(f.conn)} — ${f.path}`; v.append(r.wrap); }
+    return;
+  }
+  const root = railRoot(key);
+  try { await mountDir(v, root.conn, await root.path(), 0); }
+  catch (e) { v.dataset.failed = "1"; v.textContent = ""; v.append(el("div", "err", String(e))); }
+}
+
+// ---- tree ----
+let selectedRow: HTMLElement | null = null;
+let lastSel: { conn: string; path: string; is_dir: boolean } | null = null;
+function select(row: HTMLElement) { selectedRow?.classList.remove("sel"); selectedRow = row; row.classList.add("sel"); }
+const ctrls = new Map<string, { row: HTMLElement; expand: () => Promise<void> }>();
+const ckey = (conn: string, path: string) => conn + "\0" + path;
+
+function makeRow(e: { name: string; path: string; is_dir: boolean }, connKey: string, depth: number) {
+  const wrap = el("div");
+  const row = el("div", "trow");
+  row.style.paddingLeft = 6 + depth * 16 + "px";
+  const chev = el("span", "chev" + (e.is_dir ? "" : " none"), icon("chevron", 10, 3));
+  const ico = el("span", e.is_dir ? "ico-folder" : "ico-file", icon(e.is_dir ? "folder" : "file", 15, 1.6));
+  const name = el("span", "name"); name.textContent = e.name;
+  row.append(chev, ico, name);
+  addStar(row, { conn: connKey, path: e.path, name: e.name, is_dir: e.is_dir });
+  const kids = el("div"); kids.hidden = true;
+  wrap.append(row, kids);
+  let loaded = false;
+  const expand = async () => {
+    if (!e.is_dir) return;
+    kids.hidden = false; chev.classList.add("open");
+    if (!loaded) { loaded = true; await mountDir(kids, connKey, e.path, depth + 1); }
+  };
+  ctrls.set(ckey(connKey, e.path), { row, expand });
+  row.onclick = () => {
+    select(row); lastSel = { conn: connKey, path: e.path, is_dir: e.is_dir };
+    if (e.is_dir) { if (kids.hidden) expand(); else { kids.hidden = true; chev.classList.remove("open"); } }
+    else openFile(connKey, e.path, e.name);
+  };
+  const rename = () => startRename(row, name, e, connKey);
+  renameFns.set(row, rename);
+  row.oncontextmenu = ev => {
+    ev.preventDefault(); select(row); lastSel = { conn: connKey, path: e.path, is_dir: e.is_dir };
+    const items: [string, () => void][] = [];
+    if (e.is_dir) items.push(["New File…", () => createItem(connKey, e.path, false)], ["New Folder…", () => createItem(connKey, e.path, true)], ["Find in folder…", () => openSearch({ conn: connKey, path: e.path })]);
+    items.push(["Rename", rename], [connKey === "local" ? "Move to Trash" : "Delete…", () => deleteItem(connKey, e)]);
+    showCtx(ev, items);
+  };
+  return { wrap, row };
+}
+
+const dirBoxes = new Map<string, { box: HTMLElement; depth: number }>();
+const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+function parentOf(p: string) {
+  const s = sepOf(p), i = p.lastIndexOf(s);
+  if (i === 2 && p[1] === ":") return p.slice(0, 3);
+  return i <= 0 ? s : p.slice(0, i);
+}
+const joinPath = (dir: string, name: string) => { const s = sepOf(dir || "/"); return dir.endsWith(s) ? dir + name : dir + s + name; };
+const refreshDir = async (conn: string, path: string) => { const d = dirBoxes.get(ckey(conn, path)); if (d) await mountDir(d.box, conn, path, d.depth); };
+
+async function mountDir(parent: HTMLElement, connKey: string, path: string, depth: number) {
+  dirBoxes.set(ckey(connKey, path), { box: parent, depth });
+  parent.textContent = "";
+  try {
+    const id = await ensureConn(connKey);
+    const entries = await invoke<Entry[]>("list_dir", { id, path });
+    for (const e of entries) parent.append(makeRow(e, connKey, depth).wrap);
+    if (!entries.length) parent.append(el("div", "hint", "Empty folder"));
+  } catch (err) { parent.append(el("div", "err", String(err))); }
+}
+
+// ---- create / rename / delete ----
+const renameFns = new WeakMap<HTMLElement, () => void>();
+
+function startRename(_row: HTMLElement, nameEl: HTMLElement, e: { name: string; path: string; is_dir: boolean }, conn: string) {
+  const inp = el("input", "rename"); inp.value = e.name; inp.spellcheck = false;
+  nameEl.replaceWith(inp); inp.focus();
+  const dot = e.name.lastIndexOf("."); inp.setSelectionRange(0, e.is_dir || dot <= 0 ? e.name.length : dot);
+  let done = false;
+  const finish = async (commit: boolean) => {
+    if (done) return; done = true;
+    const nn = inp.value.trim();
+    if (!commit || !nn || nn === e.name || /[\\/]/.test(nn)) { inp.replaceWith(nameEl); return; }
+    try { await renameItem(conn, e, nn); }
+    catch (err) { inp.replaceWith(nameEl); await ask("Rename failed", String(err)); }
+  };
+  inp.onkeydown = ev => { ev.stopPropagation(); if (ev.key === "Enter") finish(true); else if (ev.key === "Escape") finish(false); };
+  inp.onblur = () => finish(true);
+  inp.onclick = ev => ev.stopPropagation();
+}
+
+/** Apply a path change to open tabs and favorites. `to === null` means the item was deleted. */
+function remapPaths(conn: string, from: string, to: string | null) {
+  const s = sepOf(from), under = (p: string) => p === from || p.startsWith(from + s);
+  for (const t of [...tabs]) {
+    if (t.conn !== conn || !under(t.path)) continue;
+    if (to === null) closeTab(t, true);
+    else { t.path = to + t.path.slice(from.length); t.name = baseName(t.path); }
+  }
+  favs = favs.flatMap(f => {
+    if (f.conn !== conn || !under(f.path)) return [f];
+    if (to === null) return [];
+    const p = to + f.path.slice(from.length); return [{ ...f, path: p, name: baseName(p) }];
+  });
+  localStorage.setItem("favs", JSON.stringify(favs));
+  renderTabs(); renderCrumbs(); if (rail === "fav") buildView("fav");
+}
+
+async function renameItem(conn: string, e: { name: string; path: string; is_dir: boolean }, newName: string) {
+  const id = await ensureConn(conn), dir = parentOf(e.path), to = joinPath(dir, newName);
+  await invoke("fs_rename", { id, from: e.path, to });
+  remapPaths(conn, e.path, to);
+  await refreshDir(conn, dir);
+}
+
+async function deleteItem(conn: string, e: { name: string; path: string; is_dir: boolean }) {
+  const local = conn === "local";
+  const ok = await ask(local ? "Move to Trash" : "Delete", local ? `Move “${e.name}” to the Trash?` : `Permanently delete “${e.name}” from ${connLabel(conn)}?\nThis can't be undone.`);
+  if (ok === null) return;
+  try {
+    const id = await ensureConn(conn);
+    await invoke("fs_delete", { id, path: e.path, isDir: e.is_dir });
+    remapPaths(conn, e.path, null);
+    await refreshDir(conn, parentOf(e.path));
+  } catch (err) { await ask("Delete failed", String(err)); }
+}
+
+async function createItem(conn: string, dir: string, isDir: boolean) {
+  const name = (await ask(isDir ? "New Folder" : "New File", `in ${scopeLabel({ conn, path: dir })}`, { input: true, value: isDir ? "untitled folder" : "untitled.txt" }))?.trim();
+  if (!name) return;
+  if (/[\\/]/.test(name)) { await ask("Invalid name", "Names can't contain / or \\."); return; }
+  try {
+    const id = await ensureConn(conn), path = joinPath(dir, name);
+    await invoke("fs_create", { id, path, isDir });
+    await ctrls.get(ckey(conn, dir))?.expand();
+    await refreshDir(conn, dir);
+    if (!isDir) { await openFile(conn, path, name); ctrls.get(ckey(conn, path)) && select(ctrls.get(ckey(conn, path))!.row); }
+  } catch (err) { await ask("Couldn't create", String(err)); }
+}
+
+/** Folder that "New File/Folder" and "Find in files" act on: the selected folder, else the sidebar root. */
+async function currentScope(): Promise<Scope> {
+  if (lastSel && (rail === "fav" || lastSel.conn === railRoot(rail).conn))
+    return { conn: lastSel.conn, path: lastSel.is_dir ? lastSel.path : parentOf(lastSel.path) };
+  if (rail !== "fav") { const r = railRoot(rail); return { conn: r.conn, path: await r.path() }; }
+  return { conn: "local", path: homePath };
+}
+
+// ---- reveal in sidebar ----
+function ancestors(path: string): string[] {
+  const sep = sepOf(path), out: string[] = [];
+  const parts = path.split(sep).filter(Boolean);
+  let acc = path.startsWith(sep) && sep === "/" ? "" : "";
+  parts.forEach((p, i) => {
+    if (i === 0 && /^[A-Za-z]:$/.test(p)) acc = p + sep;
+    else acc = acc === "" && sep === "/" ? "/" + p : acc.endsWith(sep) ? acc + p : acc + sep + p;
+    out.push(acc);
+  });
+  return out;
+}
+async function reveal(conn: string, path: string) {
+  const key = conn !== "local" ? conn : homePath && path.startsWith(homePath) ? "home" : "computer";
+  showRail(key);
+  const root = await railRoot(key).path();
+  for (const a of ancestors(path)) {
+    if (a === path) break;
+    if (root && (a.length <= root.length || !path.startsWith(root))) continue;
+    for (let i = 0; i < 40 && !ctrls.has(ckey(conn, a)); i++) await new Promise(r => setTimeout(r, 50));
+    await ctrls.get(ckey(conn, a))?.expand();
+  }
+  for (let i = 0; i < 40 && !ctrls.has(ckey(conn, path)); i++) await new Promise(r => setTimeout(r, 50));
+  const t = ctrls.get(ckey(conn, path));
+  if (t) { select(t.row); t.row.scrollIntoView({ block: "center" }); }
+}
+
+// ======================= viewer & tabs =======================
+type Tab = { id: string; conn: string; name: string; path: string; info: Info; mode: "text" | "hex"; dirty: boolean;
+  state?: EditorState; meta?: typeof ed.meta };
+const tabs: Tab[] = [];
+let current: Tab | null = null;
+let cursor = { line: 1, col: 1 };
+const saveBtn = $<HTMLButtonElement>("save"), infoBtn = $<HTMLButtonElement>("info");
+const segText = $<HTMLButtonElement>("seg-text"), segHex = $<HTMLButtonElement>("seg-hex");
+const findQ = $<HTMLInputElement>("find-q");
+$("find-ic").innerHTML = icon("search", 13, 1.8);
+infoBtn.innerHTML = icon("info", 20, 1.6);
+$("fif-btn").innerHTML = icon("search", 16, 1.8);
+$("pal-ic").innerHTML = icon("search", 17, 1.8);
+$("repl-close").innerHTML = icon("x", 14, 1.8);
+
+const editorCb = {
+  onChange: () => setDirty(true),
+  onCursor: (line: number, col: number) => { cursor = { line, col }; if (current?.mode === "text") updateStatusBar(); },
+};
+
+function setDirty(d: boolean) { if (current) current.dirty = d; saveBtn.disabled = !d; renderCrumbs(); renderTabs(); }
+
+function renderTabs() {
+  const bar = $("tabs"); bar.hidden = !tabs.length; bar.textContent = "";
+  for (const t of tabs) {
+    const d = el("div", "tab" + (t === current ? " on" : ""));
+    d.title = `${t.conn === "local" ? "" : connLabel(t.conn) + ": "}${t.path}`;
+    if (t.conn !== "local") d.insertAdjacentHTML("beforeend", icon("server", 12, 1.8));
+    const n = el("span", "tn"); n.textContent = t.name;
+    const x = el("span", "tx", t.dirty ? '<span class="dirty-dot"></span>' : icon("x", 11, 2));
+    if (t.dirty) { x.onmouseenter = () => (x.innerHTML = icon("x", 11, 2)); x.onmouseleave = () => (x.innerHTML = '<span class="dirty-dot"></span>'); }
+    x.onclick = ev => { ev.stopPropagation(); closeTab(t); };
+    d.append(n, x);
+    d.onmousedown = ev => { if (ev.button === 1) { ev.preventDefault(); closeTab(t); } };
+    d.onclick = () => activate(t);
+    bar.append(d);
+    if (t === current) queueMicrotask(() => d.scrollIntoView({ inline: "nearest", block: "nearest" }));
+  }
+}
+
+function renderCrumbs() {
+  const box = $("crumbs"); box.textContent = "";
+  if (!current) { box.append(el("span", "none", "No file selected")); return; }
+  const c = current;
+  if (c.conn !== "local") {
+    const chip = el("span", "conn-chip", icon("server", 13, 1.8)); chip.append(document.createTextNode(connLabel(c.conn)));
+    chip.title = "Show this connection in the sidebar"; chip.onclick = () => showRail(c.conn);
+    box.append(chip, el("span", "sepc", "›"));
+  }
+  const sep = sepOf(c.path);
+  let parts = c.path.split(sep).filter(Boolean); parts.pop();
+  let acc: string[] = ancestors(c.path); acc.pop();
+  if (c.conn === "local" && homePath && c.path.startsWith(homePath + sep)) {
+    const n = homePath.split(sep).filter(Boolean).length;
+    parts = ["~", ...parts.slice(n)]; acc = [homePath, ...acc.slice(n)];
+  }
+  const skipped = parts.length > 5; if (skipped) { parts = parts.slice(-5); acc = acc.slice(-5); }
+  if (skipped) box.append(el("span", "sepc", "…"), el("span", "sepc", "›"));
+  parts.forEach((p, i) => {
+    const s = el("span", "seg"); s.textContent = p; s.onclick = () => reveal(c.conn, acc[i]);
+    box.append(s, el("span", "sepc", "›"));
+  });
+  const cur = el("span", "cur"); cur.textContent = c.name + (c.dirty ? " •" : ""); box.append(cur);
+}
+
+function updateStatusBar() {
+  const left = $("st-left"); left.textContent = "";
+  if (!current) { $("st-pos").textContent = $("st-enc").textContent = $("st-eol").textContent = ""; return; }
+  if (current.conn !== "local") { left.append(el("span", "dot6"), document.createTextNode(`Connected to ${connLabel(current.conn)} · `)); }
+  const txt = current.mode === "hex" ? "Binary" : ed.meta.syntax === "None" ? "Plain text" : ed.meta.syntax;
+  left.append(document.createTextNode(txt));
+  if (current.mode === "text") {
+    $("st-pos").textContent = `Ln ${cursor.line}, Col ${cursor.col}`;
+    $("st-enc").textContent = ed.meta.encoding.toUpperCase();
+    $("st-eol").textContent = { "\n": "LF", "\r\n": "CRLF", "\r": "CR" }[ed.meta.eol] ?? "LF";
+  } else { $("st-pos").textContent = fmtSize(current.info.size); $("st-enc").textContent = $("st-eol").textContent = ""; }
+}
+
+function showEmpty() {
+  ed.destroy(); current = null; setDirty(false);
+  content.innerHTML = `<div class="empty">${icon("file", 40, 1.2)}<div class="a">Select a file on the left</div><div class="b">or press ${key("⌘K")} to search</div></div>`;
+  for (const id of ["find-field", "seg", "info", "save"]) $(id).hidden = true;
+  $("replace-bar").hidden = true; $("info-pop").hidden = true;
+  renderCrumbs(); renderTabs(); updateStatusBar();
+}
+
+/** Remember the live editor (text, selection, undo history, per-file settings) before leaving a tab. */
+function stash() {
+  if (current && current.mode === "text" && ed.view) { current.state = ed.view.state; current.meta = { ...ed.meta }; }
+}
+function resetFind() { findQ.value = ""; $("find-count").textContent = ""; $("find-field").classList.remove("has"); }
+
+async function activate(t: Tab) {
+  if (current === t) return;
+  stash(); current = t; $("info-pop").hidden = true; resetFind();
+  saveBtn.disabled = !t.dirty;
+  renderTabs(); await render();
+}
+
+async function openFile(connKey: string, path: string, name: string) {
+  const ex = tabs.find(t => t.conn === connKey && t.path === path);
+  if (ex) { await activate(ex); return; }
+  try {
+    const id = await ensureConn(connKey);
+    const info = await invoke<Info>("file_info", { id, path });
+    const t: Tab = { id, conn: connKey, name, path, info, mode: info.binary || info.size > TEXT_LIMIT ? "hex" : "text", dirty: false };
+    stash(); tabs.push(t); current = t; resetFind(); $("info-pop").hidden = true;
+    Object.assign(ed.meta, { encoding: info.encoding, readonly: false, syntax: "AUTO" });
+    saveBtn.disabled = true;
+    renderTabs(); await render();
+  } catch (err) { content.textContent = ""; content.append(el("div", "err", String(err))); }
+}
+
+async function closeTab(t: Tab, force = false) {
+  if (t.dirty && !force && (await ask("Unsaved changes", `Discard changes to “${t.name}”?`)) === null) return;
+  const i = tabs.indexOf(t); if (i < 0) return;
+  tabs.splice(i, 1);
+  if (current === t) {
+    current = null; ed.destroy();
+    const next = tabs[i] ?? tabs[i - 1];
+    if (next) await activate(next); else showEmpty();
+  }
+  renderTabs();
+}
+function cycleTab(dir: number) { if (tabs.length > 1 && current) activate(tabs[(tabs.indexOf(current) + dir + tabs.length) % tabs.length]); }
+
+async function render() {
+  if (!current) return;
+  const c = current;
+  for (const id of ["seg", "info", "save"]) $(id).hidden = false;
+  $("find-field").hidden = c.mode !== "text";
+  segText.classList.toggle("on", c.mode === "text"); segHex.classList.toggle("on", c.mode === "hex");
+  segText.disabled = c.info.size > TEXT_LIMIT;
+  renderCrumbs();
+  if (c.mode === "text") {
+    if (c.state) {
+      Object.assign(ed.meta, c.meta);
+      content.textContent = ""; ed.mountState(content, c.state);
+    } else {
+      let text: string;
+      try { text = await invoke<string>("read_text", { id: c.id, path: c.path, encoding: ed.meta.encoding }); }
+      catch (e) { ed.destroy(); content.textContent = ""; content.append(el("div", "err", String(e))); syncMenu(); updateStatusBar(); return; }
+      if (current !== c) return;
+      ed.meta.eol = ed.detectEol(text);
+      content.textContent = "";
+      ed.mount(content, text, editorCb);
+      await ed.setSyntax(ed.meta.syntax === "AUTO" ? "AUTO" : ed.meta.syntax, c.name);
+    }
+    const h = ed.view!.state.selection.main.head, l = ed.view!.state.doc.lineAt(h); cursor = { line: l.number, col: h - l.from + 1 };
+  } else { ed.destroy(); $("replace-bar").hidden = true; renderHex(c); }
+  syncMenu(); updateStatusBar();
+}
+
+function setMode(m: "text" | "hex") {
+  if (!current || current.mode === m || (m === "text" && current.info.size > TEXT_LIMIT)) return;
+  stash(); current.mode = m; render().catch(e => (content.textContent = String(e)));
+}
+segText.onclick = () => setMode("text"); segHex.onclick = () => setMode("hex");
+
+async function save() {
+  if (!ed.view || !current || !current.dirty) return;
+  try { await invoke("write_text", { id: current.id, path: current.path, content: ed.getText(), encoding: ed.meta.encoding }); setDirty(false); }
+  catch (e) { await ask("Save failed", String(e)); }
+}
+saveBtn.onclick = save;
+
+// ---- hex ----
+function renderHex(c: NonNullable<typeof current>) {
+  const total = c.info.size, rows = Math.ceil(total / BYTES);
+  content.textContent = "";
+  const box = el("div"); box.id = "hex";
+  const spacer = el("div"); spacer.style.cssText = `height:${rows * ROW + 20}px;position:relative`;
+  box.append(spacer); content.append(box);
+  const cache = new Map<number, Uint8Array>(); const pending = new Set<number>();
+  const offW = Math.max(8, total.toString(16).length);
+  const fetchChunk = (ci: number) => {
+    if (cache.has(ci) || pending.has(ci)) return; pending.add(ci);
+    invoke<ArrayBuffer>("read_chunk", { id: c.id, path: c.path, offset: ci * CHUNK, len: CHUNK })
+      .then(buf => { cache.set(ci, new Uint8Array(buf)); if (cache.size > 40) cache.delete(cache.keys().next().value!); })
+      .finally(() => { pending.delete(ci); draw(); });
+  };
+  const draw = () => {
+    if (current !== c || c.mode !== "hex") return;
+    const first = Math.max(0, Math.floor(box.scrollTop / ROW) - 5);
+    const last = Math.min(rows, first + Math.ceil(box.clientHeight / ROW) + 10);
+    const frag = document.createDocumentFragment();
+    for (let r = first; r < last; r++) {
+      const off = r * BYTES, ci = Math.floor(off / CHUNK), data = cache.get(ci);
+      const line = el("div", "hrow"); line.style.top = 10 + r * ROW + "px";
+      if (!data) { fetchChunk(ci); line.textContent = off.toString(16).padStart(offW, "0"); frag.append(line); continue; }
+      const base = off - ci * CHUNK; let hex = "", asc = "";
+      for (let i = 0; i < BYTES; i++) {
+        if (off + i >= total) { hex += "   "; continue; }
+        const b = data[base + i]; hex += b.toString(16).padStart(2, "0") + (i === 7 ? "  " : " ");
+        asc += b >= 32 && b < 127 ? String.fromCharCode(b) : "·";
+      }
+      line.innerHTML = `<span class="off">${off.toString(16).padStart(offW, "0")}</span>  ${hex} <span class="asc">${asc.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</span>`;
+      frag.append(line);
+    }
+    spacer.replaceChildren(frag);
+  };
+  box.onscroll = draw; draw();
+}
+
+// ======================= find in this file =======================
+function updateFindCount() {
+  const { count, index } = ed.matchStats();
+  $("find-count").textContent = findQ.value ? (count ? `${index}/${count}` : "0") : "";
+  $("find-field").classList.toggle("has", !!findQ.value);
+}
+const pushQuery = () => { ed.setQuery(findQ.value, $<HTMLInputElement>("repl-q").value); updateFindCount(); };
+findQ.oninput = pushQuery;
+findQ.onkeydown = e => {
+  if (e.key === "Enter") { e.preventDefault(); e.shiftKey ? ed.find.prev() : ed.find.next(); updateFindCount(); }
+  else if (e.key === "Escape") { findQ.value = ""; ed.clearQuery(); updateFindCount(); ed.view?.focus(); }
+};
+function focusFind() { if (!current || current.mode !== "text") return; findQ.focus(); findQ.select(); }
+$("repl-q").oninput = pushQuery;
+$("repl-one").onclick = () => { ed.find.replaceOne(); updateFindCount(); };
+$("repl-all").onclick = () => { ed.find.replaceAll(); updateFindCount(); };
+$("repl-close").onclick = () => ($("replace-bar").hidden = true);
+function showReplace() { if (!current || current.mode !== "text") return; $("replace-bar").hidden = false; $<HTMLInputElement>("repl-q").focus(); }
+
+// ======================= info popover =======================
+const pop = $("info-pop");
+const fmtDate = (s?: number | null) => (s ? new Date(s * 1000).toLocaleString() : "—");
+function fmtMode(mode?: number | null) {
+  if (mode == null) return "—";
+  const rwx = "rwxrwxrwx".split("").map((ch, i) => (mode & (1 << (8 - i)) ? ch : "-")).join("");
+  return `${rwx}  (${(mode & 0o777).toString(8).padStart(3, "0")})`;
+}
+async function toggleInfo() {
+  if (!current) return;
+  if (!pop.hidden) { pop.hidden = true; return; }
+  const c = current;
+  const st = await invoke<{ size: number; is_symlink: boolean; modified: number | null; created: number | null; mode: number | null }>("file_stat", { id: c.id, path: c.path }).catch(() => null);
+  if (!st) return;
+  const rows: [string, string][] = [
+    ["Name", c.name], ["Path", c.path], ["Connection", connLabel(c.conn)],
+    ["Size", `${fmtSize(st.size)} (${st.size.toLocaleString()} bytes)`],
+    ["Kind", (c.info.binary ? "Binary" : "Text") + (st.is_symlink ? " · symlink" : "")],
+    ["Modified", fmtDate(st.modified)], ["Created", fmtDate(st.created)], ["Permissions", fmtMode(st.mode)],
+  ];
+  if (c.mode === "text" && ed.view) rows.push(["Encoding", ed.meta.encoding.toUpperCase()], ["Line endings", { "\n": "LF (Unix)", "\r\n": "CRLF (Windows)", "\r": "CR (classic Mac)" }[ed.meta.eol]!],
+    ["Lines", ed.view.state.doc.lines.toLocaleString()], ["Syntax", ed.meta.syntax]);
+  pop.textContent = ""; pop.append(el("h4", "", "File info"));
+  const tbl = el("table");
+  for (const [k, v] of rows) { const tr = tbl.insertRow(); tr.insertCell().textContent = k; tr.insertCell().textContent = v; }
+  const tr = tbl.insertRow(); tr.insertCell().textContent = "SHA-256";
+  const cell = tr.insertCell(), btn = el("button", "", "Compute");
+  btn.onclick = async () => { btn.disabled = true; cell.textContent = "Computing…"; try { cell.textContent = await invoke<string>("file_hash", { id: c.id, path: c.path }); } catch (e) { cell.textContent = String(e); } };
+  cell.append(btn); pop.append(tbl); pop.hidden = false;
+}
+infoBtn.onclick = ev => { ev.stopPropagation(); toggleInfo(); };
+document.addEventListener("mousedown", ev => { if (!pop.hidden && !pop.contains(ev.target as Node) && !infoBtn.contains(ev.target as Node)) pop.hidden = true; });
+
+// ======================= context menu =======================
+const ctx = $("ctx");
+function showCtx(ev: MouseEvent, items: [string, () => void][]) {
+  ctx.textContent = "";
+  for (const [label, fn] of items) { const d = el("div"); d.textContent = label; d.onclick = () => { ctx.hidden = true; fn(); }; ctx.append(d); }
+  ctx.style.left = Math.min(ev.clientX, innerWidth - 190) + "px"; ctx.style.top = ev.clientY + "px"; ctx.hidden = false;
+}
+addEventListener("mousedown", ev => { if (!ctx.contains(ev.target as Node)) ctx.hidden = true; });
+
+// ======================= find in files (4c) =======================
+type Scope = { conn: string; path: string };
+let scope: Scope | null = null, searching = false, sid = 0, hitCount = 0, fileCount = 0;
+let searchMode = false, caseOn = false, regexOn = false, debounce: number | undefined;
+const fifQ = $<HTMLInputElement>("fif-q"), fifRes = $("fif-results");
+const groups = new Map<string, { box: HTMLElement; n: HTMLElement; count: number }>();
+const hitRows: HTMLElement[] = [];
+let hitSel = -1;
+
+function setSearchMode(on: boolean) {
+  searchMode = on;
+  $("search-panel").hidden = !on; trees.hidden = on;
+  $("fif-btn").classList.toggle("on", on);
+  if (!on) cancelSearch();
+}
+function scopeLabel(s: Scope) {
+  let p = s.path || "/";
+  if (s.conn === "local" && homePath && p.startsWith(homePath)) p = "~" + p.slice(homePath.length);
+  return s.conn === "local" ? p : `${connLabel(s.conn)}:${p}`;
+}
+async function openSearch(s?: Scope) {
+  s ??= await currentScope();
+  scope = s; setSearchMode(true);
+  $("fif-scope").textContent = "in " + scopeLabel(s);
+  fifQ.focus(); fifQ.select();
+  if (fifQ.value) runSearch();
+}
+function cancelSearch() { if (searching) { invoke("cancel_search"); searching = false; sid++; updateFifCount(); } }
+function updateFifCount() {
+  const c = $("fif-count"); c.textContent = "";
+  if (searching) { c.append(document.createTextNode("Searching… ")); const b = el("button", "", "Cancel"); b.style.color = "var(--accent)"; b.onclick = cancelSearch; c.append(b); }
+  else if (fifQ.value && scope) c.textContent = `${hitCount} result${hitCount === 1 ? "" : "s"} · ${fileCount} file${fileCount === 1 ? "" : "s"}`;
+}
+async function runSearch() {
+  if (!scope) return;
+  fifRes.textContent = ""; groups.clear(); hitRows.length = 0; hitSel = -1; hitCount = fileCount = 0;
+  if (!fifQ.value) { searching = false; updateFifCount(); return; }
+  const mine = ++sid; searching = true; updateFifCount();
+  try {
+    const id = await ensureConn(scope.conn);
+    await invoke("search_files", { id, root: scope.path, query: fifQ.value, caseSensitive: caseOn, regex: regexOn, sid: mine });
+  } catch (e) { if (mine === sid) { searching = false; fifRes.append(el("div", "err", String(e))); updateFifCount(); } }
+}
+type Hit = { sid: number; path: string; name: string; line: number; text: string; start: number; end: number };
+listen<Hit>("search-hit", ({ payload: h }) => {
+  if (h.sid !== sid || !scope) return;
+  let g = groups.get(h.path);
+  if (!g) {
+    const box = el("div"), head = el("div", "fhead", `<span class="chev open">${icon("chevron", 10, 3)}</span>`);
+    const nm = el("span"); nm.textContent = h.name; nm.title = h.path;
+    const n = el("span", "n"); head.append(nm, n); box.append(head);
+    const hits = el("div"); box.append(hits);
+    head.onclick = () => { hits.hidden = !hits.hidden; head.querySelector(".chev")!.classList.toggle("open", !hits.hidden); };
+    fifRes.append(box); g = { box: hits, n, count: 0 }; groups.set(h.path, g); fileCount++;
+  }
+  g.count++; g.n.textContent = String(g.count); hitCount++;
+  const r = el("div", "hit"); r.dataset.i = String(hitRows.length);
+  const tx = el("span", "tx");
+  tx.append(document.createTextNode(h.text.slice(0, h.start)));
+  const m = el("mark"); m.textContent = h.text.slice(h.start, h.end); tx.append(m, document.createTextNode(h.text.slice(h.end)));
+  r.append(el("span", "ln", String(h.line)), tx);
+  const idx = hitRows.length; hitRows.push(r);
+  r.onclick = () => pickHit(idx, h);
+  hitData[idx] = h;
+  g.box.append(r); updateFifCount();
+});
+const hitData: Hit[] = [];
+listen<{ sid: number }>("search-done", ({ payload }) => { if (payload.sid === sid) { searching = false; updateFifCount(); if (!hitCount) fifRes.append(el("div", "hint", "No results")); } });
+
+async function pickHit(i: number, h: Hit) {
+  hitRows[hitSel]?.classList.remove("sel"); hitSel = i; hitRows[i].classList.add("sel"); hitRows[i].scrollIntoView({ block: "nearest" });
+  if (!scope) return;
+  if (!(current && current.conn === scope.conn && current.path === h.path)) await openFile(scope.conn, h.path, h.name);
+  if (current?.path === h.path && current.mode === "text") ed.goToLine(h.line);
+}
+fifQ.oninput = () => { clearTimeout(debounce); debounce = window.setTimeout(runSearch, 250); };
+$("search-panel").addEventListener("keydown", e => {
+  const ke = e as KeyboardEvent;
+  if (ke.key === "Enter") { clearTimeout(debounce); runSearch(); }
+  else if (ke.key === "Escape") { setSearchMode(false); }
+  else if ((ke.key === "ArrowDown" || ke.key === "ArrowUp") && hitRows.length) {
+    ke.preventDefault();
+    const n = Math.max(0, Math.min(hitRows.length - 1, hitSel + (ke.key === "ArrowDown" ? 1 : -1)));
+    pickHit(n, hitData[n]);
+  }
+});
+$("fif-case").onclick = () => { caseOn = !caseOn; $("fif-case").classList.toggle("on", caseOn); runSearch(); };
+$("fif-regex").onclick = () => { regexOn = !regexOn; $("fif-regex").classList.toggle("on", regexOn); runSearch(); };
+$("fif-btn").onclick = () => (searchMode ? setSearchMode(false) : openSearch());
+
+// ======================= command palette (⌘K / ⌘P) =======================
+type PalItem = { kind: "file" | "action"; label: string; sub?: string; run: () => void; shortcut?: string };
+const pal = $("palette"), palQ = $<HTMLInputElement>("pal-q"), palRes = $("pal-results");
+const index = new Map<string, { at: number; files: { name: string; path: string }[]; loading?: boolean }>();
+let palItems: PalItem[] = [], palIdx = 0, palFilesOnly = false, palScope: Scope | null = null;
+
+async function palScopeNow(): Promise<Scope> {
+  if (rail !== "fav") { const r = railRoot(rail); return { conn: r.conn, path: await r.path() }; }
+  return { conn: current?.conn ?? "local", path: current ? current.path.replace(/[\\/][^\\/]*$/, "") || "/" : homePath };
+}
+async function loadIndex(s: Scope) {
+  const k = ckey(s.conn, s.path), have = index.get(k);
+  if (have && (have.loading || Date.now() - have.at < 60000)) return;
+  const rec = { at: Date.now(), files: have?.files ?? [], loading: true }; index.set(k, rec);
+  try {
+    const id = await ensureConn(s.conn);
+    rec.files = await invoke<{ name: string; path: string }[]>("list_files", { id, root: s.path, limit: 30000 });
+  } catch { /* leave whatever we had */ }
+  rec.loading = false; rec.at = Date.now();
+  if (!pal.hidden) palRefresh();
+}
+function fuzzy(q: string, name: string, path: string): number {
+  q = q.toLowerCase(); const n = name.toLowerCase();
+  if (!q) return 1;
+  const at = n.indexOf(q);
+  if (at >= 0) return 1000 - at * 2 - n.length + (at === 0 ? 200 : 0);
+  const hay = path.toLowerCase(); let qi = 0, score = 0, last = -2;
+  for (let i = 0; i < hay.length && qi < q.length; i++) if (hay[i] === q[qi]) { score += i === last + 1 ? 8 : 2; last = i; qi++; }
+  return qi === q.length ? score - hay.length * 0.05 : -1;
+}
+function palRefresh() {
+  const q = palQ.value.trim(); palItems = [];
+  const rec = palScope ? index.get(ckey(palScope.conn, palScope.path)) : undefined;
+  const files = (rec?.files ?? []).map(f => ({ f, s: fuzzy(q, f.name, f.path) })).filter(x => x.s >= 0).sort((a, b) => b.s - a.s).slice(0, 40);
+  for (const { f } of files) {
+    const dir = f.path.slice(0, f.path.length - f.name.length).replace(/[\\/]$/, "");
+    palItems.push({ kind: "file", label: f.name, sub: palScope && palScope.conn === "local" && homePath && dir.startsWith(homePath) ? "~" + dir.slice(homePath.length) : dir,
+      run: async () => { const c = palScope!.conn; await openFile(c, f.path, f.name); reveal(c, f.path); } });
+  }
+  if (!palFilesOnly) {
+    if (q) palItems.push({ kind: "action", label: `Search “${q}” in contents`, shortcut: key("⇧⌘F"), run: () => { fifQ.value = q; openSearch(palScope ?? undefined); runSearch(); } });
+    const acts: PalItem[] = [];
+    if (current) {
+      acts.push({ kind: "action", label: "Reveal in sidebar", run: () => reveal(current!.conn, current!.path) });
+      acts.push({ kind: "action", label: current.mode === "hex" ? "Show as text" : "Show as hex", shortcut: key("⇧⌘H"), run: () => setMode(current!.mode === "hex" ? "text" : "hex") });
+      acts.push({ kind: "action", label: "File info", shortcut: key("⌘I"), run: toggleInfo });
+    }
+    acts.push({ kind: "action", label: "Add connection…", run: () => $<HTMLDialogElement>("conn-dialog").showModal() });
+    for (const a of acts) if (!q || a.label.toLowerCase().includes(q.toLowerCase())) palItems.push(a);
+  }
+  palIdx = Math.min(palIdx, Math.max(0, palItems.length - 1));
+  palDraw(rec?.loading ?? false, !!q);
+}
+function palDraw(loading: boolean, hasQ: boolean) {
+  palRes.textContent = "";
+  let lastKind = "";
+  palItems.forEach((it, i) => {
+    if (it.kind !== lastKind) { lastKind = it.kind; palRes.append(el("div", "pal-head", it.kind === "file" ? (hasQ ? "Files" : "Files") : "Actions")); }
+    const r = el("div", "pal-row" + (i === palIdx ? " on" : ""), icon(it.kind === "file" ? "file" : "search", 15, 1.6));
+    const n = el("span"); n.textContent = it.label; r.append(n);
+    const sub = el("span", "sub"); sub.textContent = it.shortcut ?? it.sub ?? ""; if (sub.textContent) r.append(sub);
+    r.onmousemove = () => { if (palIdx !== i) { palIdx = i; palRes.querySelector(".pal-row.on")?.classList.remove("on"); r.classList.add("on"); } };
+    r.onclick = () => palRun(i);
+    palRes.append(r);
+  });
+  if (loading) palRes.append(el("div", "pal-head", "Indexing files…"));
+  else if (!palItems.length) palRes.append(el("div", "pal-head", "No matches"));
+  palRes.querySelector(".pal-row.on")?.scrollIntoView({ block: "nearest" });
+}
+function palRun(i: number) { const it = palItems[i]; if (!it) return; closePalette(); it.run(); }
+async function openPalette(filesOnly: boolean) {
+  palFilesOnly = filesOnly; palQ.value = ""; palIdx = 0; pal.hidden = false; palQ.focus();
+  palQ.placeholder = filesOnly ? "Go to file…" : "Go to file or run a command…";
+  palScope = await palScopeNow(); palRefresh(); loadIndex(palScope);
+}
+function closePalette() { pal.hidden = true; }
+palQ.oninput = () => { palIdx = 0; palRefresh(); };
+palQ.onkeydown = e => {
+  if (e.key === "ArrowDown") { e.preventDefault(); palIdx = Math.min(palItems.length - 1, palIdx + 1); palDraw(false, !!palQ.value); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); palIdx = Math.max(0, palIdx - 1); palDraw(false, !!palQ.value); }
+  else if (e.key === "Enter") { e.preventDefault(); palRun(palIdx); }
+  else if (e.key === "Escape") closePalette();
+};
+pal.addEventListener("mousedown", e => { if (e.target === pal) closePalette(); });
+
+// ======================= menu (Format / Find) =======================
+function syncMenu() {
+  const p = ed.prefs, on: string[] = [`theme:${p.theme}`, `tab:${p.tabWidth}`, `dir:${p.rtl ? "rtl" : "ltr"}`,
+    `eol:${{ "\n": "lf", "\r\n": "crlf", "\r": "cr" }[ed.meta.eol]}`, `enc:${ed.meta.encoding}`, `syntax:${ed.meta.syntax === "AUTO" ? "None" : ed.meta.syntax}`];
+  if (p.invisibles) on.push("invisibles"); if (p.guides) on.push("guides"); if (p.pageGuide) on.push("pageguide");
+  if (p.wrap) on.push("wrap"); if (ed.meta.readonly) on.push("readonly");
+  invoke("set_menu_checks", { on });
+}
+async function onMenu(id: string) {
+  const p = ed.prefs, kind = id.split(":")[0], val = id.slice(id.indexOf(":") + 1);
+  if (kind === "tab") { if (val === "close") { if (current) closeTab(current); } else cycleTab(val === "next" ? 1 : -1); return; }
+  if (kind === "file") { const s = await currentScope(); createItem(s.conn, s.path, val === "newfolder"); return; }
+  if (kind === "find") {
+    if (val === "open") focusFind(); else if (val === "replace") showReplace();
+    else if (val === "next") { ed.find.next(); updateFindCount(); } else if (val === "prev") { ed.find.prev(); updateFindCount(); } else if (val === "goto") ed.find.goto();
+    return;
+  }
+  switch (kind) {
+    case "syntax": await ed.setSyntax(val, current?.name ?? ""); break;
+    case "syntax-reset": await ed.setSyntax("AUTO", current?.name ?? ""); break;
+    case "eol": ed.meta.eol = { lf: "\n", crlf: "\r\n", cr: "\r" }[val]!; if (ed.view) setDirty(true); break;
+    case "enc":
+      ed.meta.encoding = val;
+      if (current?.mode === "text" && !current.dirty) { current.state = undefined; await render(); } else if (ed.view) setDirty(true);
+      break;
+    case "font": p.fontSize = val === "bigger" ? Math.min(40, p.fontSize + 1) : val === "smaller" ? Math.max(8, p.fontSize - 1) : ed.DEFAULT_FONT; break;
+    case "theme": p.theme = val as any; break;
+    case "tab": p.tabWidth = Number(val); break;
+    case "dir": p.rtl = val === "rtl"; break;
+    case "invisibles": p.invisibles = !p.invisibles; break;
+    case "guides": p.guides = !p.guides; break;
+    case "pageguide": p.pageGuide = !p.pageGuide; break;
+    case "wrap": p.wrap = !p.wrap; break;
+    case "readonly": ed.meta.readonly = !ed.meta.readonly; break;
+    default: return;
+  }
+  ed.savePrefs(); ed.reconfigure(); syncMenu(); updateStatusBar();
+}
+listen<string>("menu", e => onMenu(e.payload));
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => ed.reconfigure());
+
+// ======================= shortcuts =======================
+addEventListener("keydown", e => {
+  const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
+  if (e.ctrlKey && e.key === "Tab") { e.preventDefault(); cycleTab(e.shiftKey ? -1 : 1); return; }
+  if (e.key === "F2" && selectedRow && !(e.target instanceof HTMLInputElement)) { renameFns.get(selectedRow)?.(); return; }
+  if (!mod) { if (e.key === "Escape") { if (!pop.hidden) pop.hidden = true; } return; }
+  if (k === "s") { e.preventDefault(); save(); }
+  else if (k === "k") { e.preventDefault(); pal.hidden ? openPalette(false) : closePalette(); }
+  else if (k === "p") { e.preventDefault(); openPalette(true); }
+  else if (k === "f" && e.shiftKey) { e.preventDefault(); openSearch(); }
+  else if (k === "i") { e.preventDefault(); toggleInfo(); }
+  else if (k === "h" && e.shiftKey) { e.preventDefault(); if (current) setMode(current.mode === "hex" ? "text" : "hex"); }
+});
+
+// ======================= add-connection dialog =======================
+const dlg = $<HTMLDialogElement>("conn-dialog"), form = $<HTMLFormElement>("conn-form");
+$("conn-cancel").onclick = () => dlg.close();
+form.onsubmit = () => {
+  const f = new FormData(form); const g = (k: string) => String(f.get(k) || "").trim();
+  const id = crypto.randomUUID();
+  if (g("password")) secretSet(`${id}:password`, String(f.get("password")));
+  saved.push({ id, name: g("name"), host: g("host"), port: Number(g("port")) || 22, user: g("user"), key: g("key"), path: g("path") });
+  persist(); form.reset(); renderRail(); showRail(id);
+};
+
+// ======================= boot =======================
+$("fif-btn").title = `Find in files (${key("⇧⌘F")})`; infoBtn.title = `File info (${key("⌘I")})`;
+document.querySelector("#find-field kbd")!.textContent = key("⌘F");
+(async () => {
+  homePath = await homeOf("local");
+  showEmpty(); renderRail(); showRail("home");
+  invoke("build_menu", { languages: ed.languageNames }).then(() => { ed.reconfigure(); syncMenu(); });
+  document.documentElement.dataset.theme = ed.isDark() ? "dark" : "light";
+})();
