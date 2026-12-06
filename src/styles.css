@@ -26,7 +26,7 @@ button { font:inherit; color:inherit; background:none; border:0; cursor:default;
 .spacer { flex:1; }
 
 /* rail */
-#rail { width:60px; flex:none; background:var(--rail); border-right:1px solid var(--sep); display:flex; flex-direction:column; align-items:center; }
+#rail { width:80px; flex:none; background:var(--rail); border-right:1px solid var(--sep); display:flex; flex-direction:column; align-items:center; }
 #traffic { height:52px; width:100%; flex:none; }
 #rail-items { display:flex; flex-direction:column; align-items:center; gap:8px; padding:0 0 16px; width:100%; overflow-y:auto; }
 .rail-item { position:relative; width:38px; height:38px; border-radius:9px; display:grid; place-items:center; color:var(--rail-icon); transition:background .12s ease-out; }
