@@ -215,3 +215,20 @@ body.resizing, body.resizing * { cursor:col-resize !important; }
 .gcell.gnum { position:sticky; left:0; z-index:1; background:var(--side); color:var(--t3); text-align:right; font-variant-numeric:tabular-nums; user-select:none; }
 .grid-head .gcell.gnum { z-index:3; }
 .grid-row:not(.grid-head):hover { background:var(--hover); }
+
+/* ---- path bar (Go to folder) ---- */
+#pathbar { display:flex; align-items:center; gap:4px; padding:0 10px 6px; flex:none; }
+#pathbar .icon-btn { width:24px; height:24px; flex:none; }
+#pathbar .icon-btn:disabled { opacity:.35; pointer-events:none; }
+#path-q { flex:1; min-width:0; height:24px; padding:0 8px; border-radius:6px; background:var(--seg); border:1px solid transparent; font:12px/1 "SF Mono", ui-monospace, Menlo, Consolas, monospace; color:var(--t1); outline:none; }
+#path-q:focus { border-color:var(--accent); }
+#path-q.bad { border-color:#ff3b30; }
+#go-btn { height:24px; padding:0 10px; border-radius:6px; background:var(--seg); font-size:12px; flex:none; }
+#go-btn:hover { background:var(--hover); }
+
+/* ---- blank pages ---- */
+#tabs .tab-new { width:24px; height:24px; margin-bottom:2px; border-radius:6px; display:grid; place-items:center; color:var(--t3); flex:none; }
+#tabs .tab-new:hover { background:var(--hover); color:var(--t1); }
+.empty .new-blank { margin-top:14px; padding:5px 14px; border-radius:6px; background:var(--seg); font-size:12px; color:var(--t1); pointer-events:auto; }
+.empty .new-blank:hover { background:var(--hover); }
+dialog .row .grow { flex:1; }

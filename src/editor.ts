@@ -162,3 +162,9 @@ export function goToLine(line: number, flash = true) {
   const l = view.state.doc.line(Math.max(1, Math.min(line, view.state.doc.lines)));
   view.dispatch({ selection: { anchor: l.from }, effects: [EditorView.scrollIntoView(l.from, { y: "center" }), ...(flash ? [flashEffect.of(l.number)] : [])] });
 }
+
+/** File extension to suggest when saving a blank page with this syntax (".txt" when there is none). */
+export function extFor(syntax: string): string {
+  const ext = languages.find(l => l.name === syntax)?.extensions[0];
+  return ext ? "." + ext : ".txt";
+}
