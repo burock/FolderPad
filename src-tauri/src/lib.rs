@@ -221,6 +221,7 @@ fn build_menu(app: AppHandle, state: State<MenuChecks>, languages: Vec<String>) 
     let enc_m = sub(&app, "Text Encoding", &refs(&encs))?;
     let syn_m = sub(&app, "Syntax", &refs(&syn))?;
     let reset = plain(&app, "syntax-reset", "Reset Syntax Analysis", Some("Alt+CmdOrCtrl+R"))?;
+    let beautify = plain(&app, "beautify", "Beautify", Some("Shift+Alt+F"))?;
     let bigger = plain(&app, "font:bigger", "Bigger", Some("CmdOrCtrl+="))?;
     let smaller = plain(&app, "font:smaller", "Smaller", Some("CmdOrCtrl+-"))?;
     let reset_font = plain(&app, "font:reset", "Default Size", Some("CmdOrCtrl+0"))?;
@@ -229,9 +230,9 @@ fn build_menu(app: AppHandle, state: State<MenuChecks>, languages: Vec<String>) 
     let tab_m = sub(&app, "Tab Width", &refs(&tabs))?;
     let dir_m = sub(&app, "Writing Direction", &refs(&dirs))?;
     let sep = || PredefinedMenuItem::separator(&app).map_err(|e| e.to_string());
-    let (s1, s2, s3, s4) = (sep()?, sep()?, sep()?, sep()?);
+    let (s1, s2, s3, s4, s5) = (sep()?, sep()?, sep()?, sep()?, sep()?);
     let format = sub(&app, "Format", &[
-        &eol_m, &enc_m, &syn_m, &reset, &s1, &font_m, &theme_m, &s2, &tab_m, &inv, &guides, &page, &s3, &dir_m, &wrap, &s4, &ro,
+        &beautify, &s5, &eol_m, &enc_m, &syn_m, &reset, &s1, &font_m, &theme_m, &s2, &tab_m, &inv, &guides, &page, &s3, &dir_m, &wrap, &s4, &ro,
     ])?;
 
     let find = plain(&app, "find:open", "Find…", Some("CmdOrCtrl+F"))?;
@@ -258,12 +259,14 @@ fn build_menu(app: AppHandle, state: State<MenuChecks>, languages: Vec<String>) 
                 if t == "File" {
                     let sep = || PredefinedMenuItem::separator(&app).map_err(|e| e.to_string());
                     let mut items: Vec<Box<dyn IsMenuItem<Wry>>> = vec![
+                        Box::new(plain(&app, "file:newblank", "New Blank Page", Some("CmdOrCtrl+T"))?),
                         Box::new(plain(&app, "file:newfile", "New File…", Some("CmdOrCtrl+N"))?),
                         Box::new(plain(&app, "file:newfolder", "New Folder…", Some("Shift+CmdOrCtrl+N"))?),
                         Box::new(sep()?),
                         Box::new(plain(&app, "file:save", "Save", Some("CmdOrCtrl+S"))?),
                         Box::new(plain(&app, "file:saveas", "Save As…", Some("Shift+CmdOrCtrl+S"))?),
                         Box::new(sep()?),
+                        Box::new(plain(&app, "file:goto", "Go to Folder…", Some("Shift+CmdOrCtrl+L"))?),
                         Box::new(plain(&app, "file:refresh", "Refresh", Some("CmdOrCtrl+R"))?),
                         Box::new(sep()?),
                         Box::new(plain(&app, "tab:close", "Close Tab", Some("CmdOrCtrl+W"))?),

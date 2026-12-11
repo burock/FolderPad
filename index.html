@@ -19,6 +19,11 @@
           <button id="refresh-btn" class="icon-btn" title="Refresh"></button>
           <button id="fif-btn" class="icon-btn" title="Find in files (⇧⌘F)"></button>
         </header>
+        <form id="pathbar" hidden>
+          <button type="button" id="up-btn" class="icon-btn" title="Parent folder"></button>
+          <input id="path-q" spellcheck="false" autocomplete="off" placeholder="Type a folder path" />
+          <button id="go-btn" title="Go to this folder (Enter)">Go</button>
+        </form>
         <div id="trees"></div>
         <div id="search-panel" hidden>
           <div id="fif-field"><input id="fif-q" placeholder="Search in files" spellcheck="false" />
@@ -33,6 +38,7 @@
           <div id="crumbs" data-tauri-drag-region></div>
           <label id="find-field" hidden><span id="find-ic"></span><input id="find-q" placeholder="Find in file" spellcheck="false" /><span id="find-count"></span><kbd>⌘F</kbd></label>
           <div id="seg" hidden><button id="seg-text">Text</button><button id="seg-hex">Hex</button><button id="seg-grid" title="Table view for CSV, TSV and fixed-width files">Grid</button></div>
+          <button id="beautify" class="icon-btn lg" title="Beautify" hidden></button>
           <button id="info" class="icon-btn lg" title="File info (⌘I)" hidden></button>
           <button id="save" hidden disabled>Save</button>
         </header>
@@ -61,7 +67,7 @@
         <p id="ask-msg"></p>
         <input id="ask-input" type="password" />
         <label id="ask-remember-row" class="check"><input type="checkbox" id="ask-remember" /> Save in system keychain</label>
-        <div class="row"><button type="button" id="ask-cancel">Cancel</button><button id="ask-ok" value="ok" class="primary">OK</button></div>
+        <div class="row"><button type="button" id="ask-alt" hidden></button><span class="grow"></span><button type="button" id="ask-cancel">Cancel</button><button id="ask-ok" value="ok" class="primary">OK</button></div>
       </form>
     </dialog>
     <dialog id="conn-dialog">
