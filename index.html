@@ -16,6 +16,7 @@
         <header id="side-head" data-tauri-drag-region>
           <div class="titles" data-tauri-drag-region><div id="side-title"></div><div id="side-sub"></div></div>
           <button id="edit-conn" class="icon-btn" title="Edit connection" hidden></button>
+          <button id="refresh-btn" class="icon-btn" title="Refresh"></button>
           <button id="fif-btn" class="icon-btn" title="Find in files (⇧⌘F)"></button>
         </header>
         <div id="trees"></div>
@@ -26,11 +27,12 @@
           <div id="fif-results"></div>
         </div>
       </aside>
+      <div id="splitter" title="Drag to resize, double-click to reset"></div>
       <section id="editor-col">
         <header id="toolbar" data-tauri-drag-region>
           <div id="crumbs" data-tauri-drag-region></div>
           <label id="find-field" hidden><span id="find-ic"></span><input id="find-q" placeholder="Find in file" spellcheck="false" /><span id="find-count"></span><kbd>⌘F</kbd></label>
-          <div id="seg" hidden><button id="seg-text">Text</button><button id="seg-hex">Hex</button></div>
+          <div id="seg" hidden><button id="seg-text">Text</button><button id="seg-hex">Hex</button><button id="seg-grid" title="Table view for CSV, TSV and fixed-width files">Grid</button></div>
           <button id="info" class="icon-btn lg" title="File info (⌘I)" hidden></button>
           <button id="save" hidden disabled>Save</button>
         </header>

@@ -3,6 +3,8 @@ import { listen } from "@tauri-apps/api/event";
 import * as ed from "./editor";
 import type { EditorState } from "@codemirror/state";
 import { icon } from "./icons";
+import * as grid from "./grid";
+import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import "./styles.css";
 
 type Entry = { name: string; path: string; is_dir: boolean; size: number };
@@ -251,6 +253,8 @@ let lastSel: { conn: string; path: string; is_dir: boolean } | null = null;
 function select(row: HTMLElement) { selectedRow?.classList.remove("sel"); selectedRow = row; row.classList.add("sel"); }
 const ctrls = new Map<string, { row: HTMLElement; expand: () => Promise<void> }>();
 const ckey = (conn: string, path: string) => conn + "\0" + path;
+/** Folders the user has open in the tree, so Refresh can re-open them. */
+const expanded = new Set<string>();
 
 function makeRow(e: { name: string; path: string; is_dir: boolean }, connKey: string, depth: number) {
   const wrap = el("div");
@@ -266,13 +270,13 @@ function makeRow(e: { name: string; path: string; is_dir: boolean }, connKey: st
   let loaded = false;
   const expand = async () => {
     if (!e.is_dir) return;
-    kids.hidden = false; chev.classList.add("open");
+    kids.hidden = false; chev.classList.add("open"); expanded.add(ckey(connKey, e.path));
     if (!loaded) { loaded = true; await mountDir(kids, connKey, e.path, depth + 1); }
   };
   ctrls.set(ckey(connKey, e.path), { row, expand });
   row.onclick = () => {
     select(row); lastSel = { conn: connKey, path: e.path, is_dir: e.is_dir };
-    if (e.is_dir) { if (kids.hidden) expand(); else { kids.hidden = true; chev.classList.remove("open"); } }
+    if (e.is_dir) { if (kids.hidden) expand(); else { kids.hidden = true; chev.classList.remove("open"); expanded.delete(ckey(connKey, e.path)); } }
     else openFile(connKey, e.path, e.name);
   };
   const rename = () => startRename(row, name, e, connKey);
@@ -419,17 +423,20 @@ async function reveal(conn: string, path: string) {
 }
 
 // ======================= viewer & tabs =======================
-type Tab = { id: string; conn: string; name: string; path: string; info: Info; mode: "text" | "hex"; dirty: boolean;
-  state?: EditorState; meta?: typeof ed.meta };
+type Tab = { id: string; conn: string; name: string; path: string; info: Info; mode: "text" | "hex" | "grid"; dirty: boolean;
+  state?: EditorState; meta?: typeof ed.meta; grid?: grid.GridOpts; gridInfo?: string };
 const tabs: Tab[] = [];
 let current: Tab | null = null;
 let cursor = { line: 1, col: 1 };
 const saveBtn = $<HTMLButtonElement>("save"), infoBtn = $<HTMLButtonElement>("info");
-const segText = $<HTMLButtonElement>("seg-text"), segHex = $<HTMLButtonElement>("seg-hex");
+const segText = $<HTMLButtonElement>("seg-text"), segHex = $<HTMLButtonElement>("seg-hex"), segGrid = $<HTMLButtonElement>("seg-grid");
+/** Files that open in the table view by default. */
+const GRID_EXT = /\.(csv|tsv|tab|psv)$/i;
 const findQ = $<HTMLInputElement>("find-q");
 $("find-ic").innerHTML = icon("search", 13, 1.8);
 infoBtn.innerHTML = icon("info", 20, 1.6);
 $("fif-btn").innerHTML = icon("search", 16, 1.8);
+$("refresh-btn").innerHTML = icon("refresh", 15, 1.8);
 $("pal-ic").innerHTML = icon("search", 17, 1.8);
 $("repl-close").innerHTML = icon("x", 14, 1.8);
 
@@ -487,12 +494,14 @@ function updateStatusBar() {
   const left = $("st-left"); left.textContent = "";
   if (!current) { $("st-pos").textContent = $("st-enc").textContent = $("st-eol").textContent = ""; return; }
   if (current.conn !== "local") { left.append(el("span", "dot6"), document.createTextNode(`Connected to ${connLabel(current.conn)} · `)); }
-  const txt = current.mode === "hex" ? "Binary" : ed.meta.syntax === "None" ? "Plain text" : ed.meta.syntax;
+  const txt = current.mode === "hex" ? "Binary" : current.mode === "grid" ? current.gridInfo ?? "Table" : ed.meta.syntax === "None" ? "Plain text" : ed.meta.syntax;
   left.append(document.createTextNode(txt));
   if (current.mode === "text") {
     $("st-pos").textContent = `Ln ${cursor.line}, Col ${cursor.col}`;
     $("st-enc").textContent = ed.meta.encoding.toUpperCase();
     $("st-eol").textContent = { "\n": "LF", "\r\n": "CRLF", "\r": "CR" }[ed.meta.eol] ?? "LF";
+  } else if (current.mode === "grid") {
+    $("st-pos").textContent = fmtSize(current.info.size); $("st-enc").textContent = ed.meta.encoding.toUpperCase(); $("st-eol").textContent = "";
   } else { $("st-pos").textContent = fmtSize(current.info.size); $("st-enc").textContent = $("st-eol").textContent = ""; }
 }
 
@@ -507,6 +516,7 @@ function showEmpty() {
 /** Remember the live editor (text, selection, undo history, per-file settings) before leaving a tab. */
 function stash() {
   if (current && current.mode === "text" && ed.view) { current.state = ed.view.state; current.meta = { ...ed.meta }; }
+  else if (current) current.meta = { ...ed.meta };   // grid/hex: keep the encoding and line endings with the tab
 }
 function resetFind() { findQ.value = ""; $("find-count").textContent = ""; $("find-field").classList.remove("has"); }
 
@@ -523,7 +533,7 @@ async function openFile(connKey: string, path: string, name: string) {
   try {
     const id = await ensureConn(connKey);
     const info = await invoke<Info>("file_info", { id, path });
-    const t: Tab = { id, conn: connKey, name, path, info, mode: info.binary || info.size > TEXT_LIMIT ? "hex" : "text", dirty: false };
+    const t: Tab = { id, conn: connKey, name, path, info, mode: info.binary || info.size > TEXT_LIMIT ? "hex" : GRID_EXT.test(name) ? "grid" : "text", dirty: false };
     addRecent(connKey, path, name);
     stash(); tabs.push(t); current = t; resetFind(); $("info-pop").hidden = true;
     Object.assign(ed.meta, { encoding: info.encoding, readonly: false, syntax: "AUTO" });
@@ -550,10 +560,25 @@ async function render() {
   const c = current;
   for (const id of ["seg", "info", "save"]) $(id).hidden = false;
   $("find-field").hidden = c.mode !== "text";
-  segText.classList.toggle("on", c.mode === "text"); segHex.classList.toggle("on", c.mode === "hex");
+  segText.classList.toggle("on", c.mode === "text"); segHex.classList.toggle("on", c.mode === "hex"); segGrid.classList.toggle("on", c.mode === "grid");
   segText.disabled = c.info.size > TEXT_LIMIT;
+  segGrid.hidden = c.info.binary || c.info.size > TEXT_LIMIT;
+  if (c.meta) Object.assign(ed.meta, c.meta);
   renderCrumbs();
-  if (c.mode === "text") {
+  if (c.mode === "grid") {
+    ed.destroy(); $("replace-bar").hidden = true;
+    let text: string;
+    if (c.state) text = c.state.doc.toString();
+    else {
+      try { text = await invoke<string>("read_text", { id: c.id, path: c.path, encoding: ed.meta.encoding }); }
+      catch (e) { content.textContent = ""; content.append(el("div", "err", String(e))); syncMenu(); updateStatusBar(); return; }
+      if (current !== c) return;
+      ed.meta.eol = ed.detectEol(text);
+    }
+    content.textContent = "";
+    grid.mountGrid(content, text, c.grid ?? grid.defaultOpts(), o => (c.grid = o),
+      (kind, rows) => { c.gridInfo = `${kind} · ${rows.toLocaleString()} rows`; if (current === c) updateStatusBar(); });
+  } else if (c.mode === "text") {
     if (c.state) {
       Object.assign(ed.meta, c.meta);
       content.textContent = ""; ed.mountState(content, c.state);
@@ -572,18 +597,60 @@ async function render() {
   syncMenu(); updateStatusBar();
 }
 
-function setMode(m: "text" | "hex") {
-  if (!current || current.mode === m || (m === "text" && current.info.size > TEXT_LIMIT)) return;
+function setMode(m: Tab["mode"]) {
+  if (!current || current.mode === m || (m !== "hex" && current.info.size > TEXT_LIMIT) || (m === "grid" && current.info.binary)) return;
   stash(); current.mode = m; render().catch(e => (content.textContent = String(e)));
 }
-segText.onclick = () => setMode("text"); segHex.onclick = () => setMode("hex");
+segText.onclick = () => setMode("text"); segHex.onclick = () => setMode("hex"); segGrid.onclick = () => setMode("grid");
+
+/** The tab's text with its own line endings, from the live editor or the stashed one; null for hex/unread tabs. */
+function tabText(t: Tab): string | null {
+  if (t === current && t.mode === "text" && ed.view) return ed.getText();
+  return t.state ? t.state.doc.toString().replace(/\n/g, ed.meta.eol) : null;
+}
+
+/** The menu accelerator and our own key handler can both fire for one key press. */
+const lastRun = new Map<string, number>();
+function once(name: string, fn: () => unknown) {
+  const now = Date.now(); if (now - (lastRun.get(name) ?? 0) < 400) return;
+  lastRun.set(name, now); fn();
+}
 
 async function save() {
-  if (!ed.view || !current || !current.dirty) return;
-  try { await invoke("write_text", { id: current.id, path: current.path, content: ed.getText(), encoding: ed.meta.encoding }); setDirty(false); }
+  if (!current || !current.dirty) return;
+  const text = tabText(current); if (text === null) return;
+  try { await invoke("write_text", { id: current.id, path: current.path, content: text, encoding: ed.meta.encoding }); setDirty(false); }
   catch (e) { await ask("Save failed", String(e)); }
 }
 saveBtn.onclick = save;
+
+async function saveAs() {
+  if (!current || current.mode === "hex") return;
+  const c = current;
+  let text = tabText(c);
+  if (text === null) {   // opened in grid view and never edited: save the file's text as read
+    try { text = (await invoke<string>("read_text", { id: c.id, path: c.path, encoding: ed.meta.encoding })).replace(/\r\n|\r|\n/g, ed.meta.eol); }
+    catch (e) { await ask("Save As failed", String(e)); return; }
+  }
+  let to: string | null;
+  if (c.conn === "local") {
+    to = await saveDialog({ title: "Save As", defaultPath: c.path });   // the native dialog asks before replacing
+  } else {
+    to = (await ask("Save As", `Path on ${connLabel(c.conn)}`, { input: true, value: c.path }))?.trim() || null;
+    if (to && to !== c.path && (await invoke("file_stat", { id: c.id, path: to }).then(() => true, () => false))
+      && (await ask("Replace file?", `“${baseName(to)}” already exists. Replace it?`)) === null) return;
+  }
+  if (!to || current !== c) return;
+  try { await invoke("write_text", { id: c.id, path: to, content: text, encoding: ed.meta.encoding }); }
+  catch (e) { await ask("Save As failed", String(e)); return; }
+  const other = tabs.find(t => t !== c && t.conn === c.conn && t.path === to); if (other) await closeTab(other, true);
+  const oldName = c.name;
+  c.path = to; c.name = baseName(to); c.info = { ...c.info, size: text.length };
+  setDirty(false); addRecent(c.conn, c.path, c.name);
+  if (c.mode === "text" && oldName.split(".").pop() !== c.name.split(".").pop()) { await ed.setSyntax("AUTO", c.name); syncMenu(); updateStatusBar(); }
+  renderTabs(); renderCrumbs();
+  await refreshDir(c.conn, parentOf(to));
+}
 
 // ---- hex ----
 function renderHex(c: NonNullable<typeof current>) {
@@ -826,6 +893,7 @@ function palRefresh() {
     if (current) {
       acts.push({ kind: "action", label: "Reveal in sidebar", run: () => reveal(current!.conn, current!.path) });
       acts.push({ kind: "action", label: current.mode === "hex" ? "Show as text" : "Show as hex", shortcut: key("⇧⌘H"), run: () => setMode(current!.mode === "hex" ? "text" : "hex") });
+      if (!current.info.binary && current.info.size <= TEXT_LIMIT) acts.push({ kind: "action", label: current.mode === "grid" ? "Show as text" : "Show as table (CSV / fixed width)", run: () => setMode(current!.mode === "grid" ? "text" : "grid") });
       acts.push({ kind: "action", label: "File info", shortcut: key("⌘I"), run: toggleInfo });
     }
     acts.push({ kind: "action", label: "Add connection…", run: () => openNewConn() });
@@ -872,12 +940,20 @@ function syncMenu() {
     `eol:${{ "\n": "lf", "\r\n": "crlf", "\r": "cr" }[ed.meta.eol]}`, `enc:${ed.meta.encoding}`, `syntax:${ed.meta.syntax === "AUTO" ? "None" : ed.meta.syntax}`];
   if (p.invisibles) on.push("invisibles"); if (p.guides) on.push("guides"); if (p.pageGuide) on.push("pageguide");
   if (p.wrap) on.push("wrap"); if (ed.meta.readonly) on.push("readonly");
+  if (explorerMenuOn()) on.push("explorer-menu");
   invoke("set_menu_checks", { on });
 }
 async function onMenu(id: string) {
   const p = ed.prefs, kind = id.split(":")[0], val = id.slice(id.indexOf(":") + 1);
   if (kind === "tab") { if (val === "close") { if (current) closeTab(current); } else cycleTab(val === "next" ? 1 : -1); return; }
-  if (kind === "file") { const s = await currentScope(); createItem(s.conn, s.path, val === "newfolder"); return; }
+  if (kind === "file") {
+    if (val === "save") once("save", save);
+    else if (val === "saveas") once("saveas", saveAs);
+    else if (val === "refresh") refreshView();
+    else { const s = await currentScope(); createItem(s.conn, s.path, val === "newfolder"); }
+    return;
+  }
+  if (id === "explorer-menu") { await setExplorerMenu(!explorerMenuOn()); syncMenu(); return; }
   if (kind === "find") {
     if (val === "open") focusFind(); else if (val === "replace") showReplace();
     else if (val === "next") { ed.find.next(); updateFindCount(); } else if (val === "prev") { ed.find.prev(); updateFindCount(); } else if (val === "goto") ed.find.goto();
@@ -911,9 +987,10 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => ed.r
 addEventListener("keydown", e => {
   const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
   if (e.ctrlKey && e.key === "Tab") { e.preventDefault(); cycleTab(e.shiftKey ? -1 : 1); return; }
+  if (e.key === "F5") { e.preventDefault(); refreshView(); return; }
   if (e.key === "F2" && selectedRow && !(e.target instanceof HTMLInputElement)) { renameFns.get(selectedRow)?.(); return; }
   if (!mod) { if (e.key === "Escape") { if (!pop.hidden) pop.hidden = true; } return; }
-  if (k === "s") { e.preventDefault(); save(); }
+  if (k === "s") { e.preventDefault(); e.shiftKey ? once("saveas", saveAs) : once("save", save); }
   else if (k === "k") { e.preventDefault(); pal.hidden ? openPalette(false) : closePalette(); }
   else if (k === "p") { e.preventDefault(); openPalette(true); }
   else if (k === "f" && e.shiftKey) { e.preventDefault(); openSearch(); }
@@ -961,12 +1038,76 @@ form.onsubmit = async () => {
   persist(); renderRail(); showRail(id);
 };
 
+// ======================= refresh =======================
+/** Re-read the sidebar (or re-run the search) and re-open the folders that were open. */
+async function refreshView() {
+  const btn = $("refresh-btn"); btn.classList.add("spin"); setTimeout(() => btn.classList.remove("spin"), 600);
+  if (searchMode) { runSearch(); return; }
+  const key = rail, open = [...expanded];
+  expanded.clear();
+  await buildView(key);
+  if (isVirtual(key)) return;
+  const conn = railRoot(key).conn;
+  for (const k of open.filter(k => k.startsWith(conn + "\0")).sort((a, b) => a.length - b.length)) {
+    const c = ctrls.get(k);
+    if (c?.row.isConnected) await c.expand();
+  }
+}
+$("refresh-btn").onclick = () => refreshView();
+
+// ======================= resizable sidebar =======================
+{
+  const side = $("sidebar"), split = $("splitter"), MIN = 160, DEF = 240;
+  const clamp = (w: number) => Math.round(Math.max(MIN, Math.min(w, innerWidth - side.getBoundingClientRect().left - 320)));
+  const apply = (w: number) => (side.style.width = clamp(w) + "px");
+  apply(Number(localStorage.getItem("sideW")) || DEF);
+  split.onpointerdown = ev => {
+    ev.preventDefault(); split.setPointerCapture(ev.pointerId); document.body.classList.add("resizing");
+    const left = side.getBoundingClientRect().left;
+    split.onpointermove = e => apply(e.clientX - left);
+    split.onpointerup = split.onpointercancel = () => {
+      split.onpointermove = split.onpointerup = split.onpointercancel = null; document.body.classList.remove("resizing");
+      localStorage.setItem("sideW", String(side.getBoundingClientRect().width));
+    };
+  };
+  split.ondblclick = () => { apply(DEF); localStorage.setItem("sideW", String(DEF)); };
+  addEventListener("resize", () => apply(side.getBoundingClientRect().width));
+}
+
+// ======================= "Open with FolderPad" =======================
+/** Opens a file or folder handed to us by the OS (command line, Explorer/Finder "Open with"). */
+async function openPath(path: string) {
+  const st = await invoke<{ is_dir: boolean }>("file_stat", { id: "local", path }).catch(() => null);
+  if (!st) return;
+  if (st.is_dir) {
+    await reveal("local", path);
+    const c = ctrls.get(ckey("local", path));
+    if (c) { await c.expand(); lastSel = { conn: "local", path, is_dir: true }; }
+  } else {
+    await openFile("local", path, baseName(path));
+    reveal("local", path);
+  }
+}
+const openPaths = async (paths: string[]) => { for (const p of paths) await openPath(p); };
+listen<string[]>("open-paths", e => openPaths(e.payload));
+
+// Windows: the Explorer right-click entry lives in the user's registry; we (re)write it at startup so it
+// follows the app if it moves, and the File menu can turn it off.
+const explorerMenuOn = () => document.documentElement.dataset.os === "win" && localStorage.getItem("explorerMenu") !== "off";
+async function setExplorerMenu(on: boolean) {
+  localStorage.setItem("explorerMenu", on ? "on" : "off");
+  try { await invoke("shell_integration", { on }); }
+  catch (e) { await ask("Explorer menu", String(e)); }
+}
+
 // ======================= boot =======================
-$("fif-btn").title = `Find in files (${key("⇧⌘F")})`; infoBtn.title = `File info (${key("⌘I")})`;
+$("fif-btn").title = `Find in files (${key("⇧⌘F")})`; $("refresh-btn").title = `Refresh (${key("⌘R")})`; infoBtn.title = `File info (${key("⌘I")})`;
 document.querySelector("#find-field kbd")!.textContent = key("⌘F");
 (async () => {
   homePath = await homeOf("local");
   showEmpty(); renderRail(); showRail("home");
   invoke("build_menu", { languages: ed.languageNames }).then(() => { ed.reconfigure(); syncMenu(); });
+  if (explorerMenuOn()) invoke("shell_integration", { on: true }).catch(() => {});
+  openPaths(await invoke<string[]>("take_open_paths"));
   document.documentElement.dataset.theme = ed.isDark() ? "dark" : "light";
 })();

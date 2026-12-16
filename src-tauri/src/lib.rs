@@ -1,4 +1,5 @@
 mod provider;
+mod shell;
 
 use provider::{looks_binary, sniff_bom, Entry, FileInfo, Stat, Local, Provider, Sftp, SftpAuth};
 use std::collections::HashMap;
@@ -255,14 +256,26 @@ fn build_menu(app: AppHandle, state: State<MenuChecks>, languages: Vec<String>) 
                     if txt.contains("Close") { let _ = s.remove(&it); }
                 }
                 if t == "File" {
-                    let items = [
-                        plain(&app, "file:newfile", "New File…", Some("CmdOrCtrl+N"))?,
-                        plain(&app, "file:newfolder", "New Folder…", Some("Shift+CmdOrCtrl+N"))?,
-                        plain(&app, "tab:close", "Close Tab", Some("CmdOrCtrl+W"))?,
-                        plain(&app, "tab:next", "Next Tab", Some("Shift+CmdOrCtrl+]"))?,
-                        plain(&app, "tab:prev", "Previous Tab", Some("Shift+CmdOrCtrl+["))?,
+                    let sep = || PredefinedMenuItem::separator(&app).map_err(|e| e.to_string());
+                    let mut items: Vec<Box<dyn IsMenuItem<Wry>>> = vec![
+                        Box::new(plain(&app, "file:newfile", "New File…", Some("CmdOrCtrl+N"))?),
+                        Box::new(plain(&app, "file:newfolder", "New Folder…", Some("Shift+CmdOrCtrl+N"))?),
+                        Box::new(sep()?),
+                        Box::new(plain(&app, "file:save", "Save", Some("CmdOrCtrl+S"))?),
+                        Box::new(plain(&app, "file:saveas", "Save As…", Some("Shift+CmdOrCtrl+S"))?),
+                        Box::new(sep()?),
+                        Box::new(plain(&app, "file:refresh", "Refresh", Some("CmdOrCtrl+R"))?),
+                        Box::new(sep()?),
+                        Box::new(plain(&app, "tab:close", "Close Tab", Some("CmdOrCtrl+W"))?),
+                        Box::new(plain(&app, "tab:next", "Next Tab", Some("Shift+CmdOrCtrl+]"))?),
+                        Box::new(plain(&app, "tab:prev", "Previous Tab", Some("Shift+CmdOrCtrl+["))?),
                     ];
-                    for (i, it) in items.iter().enumerate() { let _ = s.insert(it, i); }
+                    if cfg!(windows) {
+                        items.push(Box::new(sep()?));
+                        items.push(Box::new(check(&app, m, "explorer-menu", "Add “Open with FolderPad” to Explorer")?));
+                    }
+                    items.push(Box::new(sep()?));
+                    for (i, it) in items.iter().enumerate() { let _ = s.insert(it.as_ref(), i); }
                 }
             }
         }
@@ -378,11 +391,60 @@ fn cancel_search(cur: State<SearchState>) {
     cur.0.store(0, Ordering::SeqCst);
 }
 
+// ---------- files and folders handed to us by the OS ("Open with FolderPad", command line) ----------
+
+/// Paths that arrived before the window asked for them. Once it has, new ones are sent as `open-paths` events.
+struct PendingOpen(Mutex<Option<Vec<String>>>);
+
+/// Absolute paths of the existing files/folders among `args` (relative ones are resolved against `cwd`).
+fn paths_from_args(args: impl IntoIterator<Item = String>, cwd: &std::path::Path) -> Vec<String> {
+    args.into_iter()
+        .filter(|a| !a.starts_with('-'))
+        .map(|a| cwd.join(a))
+        .filter(|p| p.exists())
+        .filter_map(|p| std::path::absolute(&p).ok())
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
+}
+
+fn deliver_paths(app: &AppHandle, paths: Vec<String>) {
+    if paths.is_empty() { return; }
+    let state = app.state::<PendingOpen>();
+    let mut pending = state.0.lock().unwrap();
+    match pending.as_mut() {
+        Some(list) => list.extend(paths),
+        None => { let _ = app.emit("open-paths", paths); }
+    }
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+#[tauri::command]
+fn take_open_paths(state: State<PendingOpen>) -> Vec<String> {
+    state.0.lock().unwrap().take().unwrap_or_default()
+}
+
+/// Windows: add or remove the Explorer right-click entry. Elsewhere this does nothing.
+#[tauri::command(async)]
+fn shell_integration(on: bool) -> Result<(), String> {
+    if on { shell::register() } else { shell::unregister() }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut map: HashMap<String, Arc<dyn Provider>> = HashMap::new();
     map.insert("local".into(), Arc::new(Local));
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let initial = paths_from_args(std::env::args().skip(1), &cwd);
     tauri::Builder::default()
+        // A second launch (e.g. "Open with FolderPad" while we are running) hands its paths to this window.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            deliver_paths(app, paths_from_args(argv.into_iter().skip(1), std::path::Path::new(&cwd)));
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .manage(PendingOpen(Mutex::new(Some(initial))))
         .manage(SearchState(AtomicU32::new(0)))
         .manage(MenuChecks(Mutex::new(HashMap::new())))
         .on_menu_event(|app, ev| {
@@ -390,8 +452,17 @@ pub fn run() {
         })
         .manage(Connections { map: Mutex::new(map), next: Mutex::new(0) })
         .invoke_handler(tauri::generate_handler![
-            connect_sftp, disconnect, home_dir, list_dir, file_info, read_chunk, read_text, write_text, build_menu, set_menu_checks, file_stat, file_hash, secret_set, secret_get, secret_delete, list_files, search_files, cancel_search, fs_create, fs_rename, fs_delete
+            connect_sftp, disconnect, home_dir, list_dir, file_info, read_chunk, read_text, write_text, build_menu, set_menu_checks, file_stat, file_hash, secret_set, secret_get, secret_delete, list_files, search_files, cancel_search, fs_create, fs_rename, fs_delete,
+            take_open_paths, shell_integration
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|_app, _event| {
+            // macOS delivers Finder "Open With" and Dock drops as an event, not as arguments.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &_event {
+                let paths = urls.iter().filter_map(|u| u.to_file_path().ok()).map(|p| p.to_string_lossy().into_owned()).collect();
+                deliver_paths(_app, paths);
+            }
+        });
 }
