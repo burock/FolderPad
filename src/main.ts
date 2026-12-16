@@ -277,12 +277,12 @@ function syncPathBar() {
   if (bar.hidden) return;
   const p = rootShown.get(rail);
   if (document.activeElement !== pathQ) { pathQ.value = p ?? ""; pathQ.classList.remove("bad"); pathQ.title = ""; }
-  pathQ.placeholder = p === "" ? "This PC — type a folder path" : "Type a folder path";
+  pathQ.placeholder = p === "" ? "This PC — type a folder or \\\\server\\share path" : "Type a folder path";
   upBtn.disabled = p === undefined || isTopPath(p);
 }
-/** Parent folder for ↑. A Windows drive root goes up to the drive list (""). */
+/** Parent folder for ↑. A Windows drive root goes up to the drive list (""), a share to its server's shares. */
 function upOf(conn: string, p: string) {
-  if (conn === "local" && isWin() && /^[A-Za-z]:\\?$/.test(p)) return "";
+  if (conn === "local" && isWin() && (/^[A-Za-z]:\\?$/.test(p) || uncServer(p))) return "";
   return parentOf(p);
 }
 /** Make `raw` absolute (relative to `base`, with ~ for home) and resolve . and .. */
@@ -295,6 +295,7 @@ async function resolvePath(conn: string, raw: string, base: string): Promise<str
   const abs = win ? /^([A-Za-z]:|\\\\)/.test(p) : p.startsWith("/");
   if (!abs) p = base ? joinPath(base, p) : p;
   if (win && /^[A-Za-z]:$/.test(p)) return p + "\\";
+  if (win && uncServer(p)) return p.replace(/\\+$/, "");
   const m = win ? p.match(/^([A-Za-z]:\\|\\\\[^\\]+\\[^\\]+\\?)/) : null;
   const head = m ? m[0].replace(/\\?$/, "\\") : win ? "" : "/";
   const out: string[] = [];
@@ -384,7 +385,19 @@ function makeRow(e: { name: string; path: string; is_dir: boolean }, connKey: st
 
 const dirBoxes = new Map<string, { box: HTMLElement; depth: number }>();
 const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+/** Windows network paths: `\\server\share` of a path on a share, or a bare `\\server` (which lists its shares). */
+const uncShare = (p: string) => p.match(/^\\\\[^\\?.][^\\]*\\[^\\]+/)?.[0] ?? null;
+const uncServer = (p: string) => /^\\\\[^\\?.][^\\]*\\?$/.test(p);
+/** The folder to show for a network path in Computer: its share, or the server's share list for a share or server. */
+function netRootOf(p: string) {
+  const sh = uncShare(p);
+  if (sh && p.replace(/\\$/, "") !== sh) return sh;
+  return sh ? parentOf(sh) : uncServer(p) ? p.replace(/\\$/, "") : null;
+}
 function parentOf(p: string) {
+  const share = uncShare(p);
+  if (share && p.replace(/\\$/, "") === share) return share.slice(0, share.lastIndexOf("\\"));
+  if (uncServer(p)) return "";
   const s = sepOf(p), i = p.lastIndexOf(s);
   if (i === 2 && p[1] === ":") return p.slice(0, 3);
   return i <= 0 ? s : p.slice(0, i);
@@ -454,8 +467,12 @@ async function renameItem(conn: string, e: { name: string; path: string; is_dir:
 }
 
 async function deleteItem(conn: string, e: { name: string; path: string; is_dir: boolean }) {
-  const local = conn === "local";
-  const ok = await ask(local ? "Move to Trash" : "Delete", local ? `Move “${e.name}” to the Trash?` : `Permanently delete “${e.name}” from ${connLabel(conn)}?\nThis can't be undone.`);
+  // Network drives and shares have no Recycle Bin, so deleting there is for good.
+  const net = conn === "local" && isWin() && await invoke<boolean>("local_is_network", { path: e.path }).catch(() => false);
+  const local = conn === "local" && !net;
+  const ok = await ask(local ? "Move to Trash" : "Delete", local ? `Move “${e.name}” to the Trash?`
+    : net ? `Permanently delete “${e.name}”${e.is_dir ? " and everything in it" : ""} from the network drive?\nNetwork locations have no Recycle Bin, so this can't be undone.`
+    : `Permanently delete “${e.name}” from ${connLabel(conn)}?\nThis can't be undone.`);
   if (ok === null) return;
   try {
     const id = await ensureConn(conn);
@@ -491,8 +508,10 @@ function ancestors(path: string): string[] {
   const sep = sepOf(path), out: string[] = [];
   const parts = path.split(sep).filter(Boolean);
   let acc = path.startsWith(sep) && sep === "/" ? "" : "";
+  const unc = sep === "\\" && path.startsWith("\\\\");
   parts.forEach((p, i) => {
-    if (i === 0 && /^[A-Za-z]:$/.test(p)) acc = p + sep;
+    if (i === 0 && unc) acc = "\\\\" + p;
+    else if (i === 0 && /^[A-Za-z]:$/.test(p)) acc = p + sep;
     else acc = acc === "" && sep === "/" ? "/" + p : acc.endsWith(sep) ? acc + p : acc + sep + p;
     out.push(acc);
   });
@@ -506,9 +525,11 @@ async function reveal(conn: string, path: string) {
   const key = railFor(conn, path);
   // If the user navigated that entry somewhere else, go back to a folder that holds the file.
   let root = await railRoot(key).path();
-  if (!isUnder(path, root)) {
+  // A \\server\share path isn't under This PC's drive list: show its share instead.
+  const net = conn === "local" && isWin() ? netRootOf(path) : null;
+  if (!isUnder(path, root) || (net && root === "")) {
     const d = await defaultRoot(key).path();
-    root = isUnder(path, d) ? d : parentOf(path);
+    root = net && d === "" ? net : isUnder(path, d) ? d : parentOf(path);
     if (root === d) rootOverride.delete(key); else rootOverride.set(key, root);
     views.get(key)?.remove(); views.delete(key);
   }
