@@ -269,6 +269,8 @@ fn build_menu(app: AppHandle, state: State<MenuChecks>, languages: Vec<String>) 
                         Box::new(sep()?),
                         Box::new(plain(&app, "file:goto", "Go to Folder…", Some("Shift+CmdOrCtrl+L"))?),
                         Box::new(plain(&app, "file:refresh", "Refresh", Some("CmdOrCtrl+R"))?),
+                        Box::new(plain(&app, "file:sidebar", "Show/Hide Folders Pane", Some("CmdOrCtrl+B"))?),
+                        Box::new(check(&app, m, "sidebar-pin", "Pin Folders Pane")?),
                         Box::new(sep()?),
                         Box::new(plain(&app, "tab:close", "Close Tab", Some("CmdOrCtrl+W"))?),
                         Box::new(plain(&app, "tab:next", "Next Tab", Some("Shift+CmdOrCtrl+]"))?),

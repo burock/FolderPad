@@ -18,6 +18,8 @@
           <button id="edit-conn" class="icon-btn" title="Edit connection" hidden></button>
           <button id="refresh-btn" class="icon-btn" title="Refresh"></button>
           <button id="fif-btn" class="icon-btn" title="Find in files (⇧⌘F)"></button>
+          <button id="pin-btn" class="icon-btn" title="Pin"></button>
+          <button id="collapse-btn" class="icon-btn" title="Hide folders pane"></button>
         </header>
         <form id="pathbar" hidden>
           <button type="button" id="up-btn" class="icon-btn" title="Parent folder"></button>
@@ -35,6 +37,7 @@
       <div id="splitter" title="Drag to resize, double-click to reset"></div>
       <section id="editor-col">
         <header id="toolbar" data-tauri-drag-region>
+          <button id="show-side" class="icon-btn" title="Show folders pane" hidden></button>
           <div id="crumbs" data-tauri-drag-region></div>
           <label id="find-field" hidden><span id="find-ic"></span><input id="find-q" placeholder="Find in file" spellcheck="false" /><span id="find-count"></span><kbd>⌘F</kbd></label>
           <div id="seg" hidden><button id="seg-text">Text</button><button id="seg-hex">Hex</button><button id="seg-grid" title="Table view for CSV, TSV and fixed-width files">Grid</button></div>
