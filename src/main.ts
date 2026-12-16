@@ -7,6 +7,7 @@ import * as grid from "./grid";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as beautify from "./beautify";
+import * as md from "./markdown";
 import "./styles.css";
 
 type Entry = { name: string; path: string; is_dir: boolean; size: number };
@@ -613,7 +614,7 @@ async function reveal(conn: string, path: string) {
 }
 
 // ======================= viewer & tabs =======================
-type Tab = { id: string; conn: string; name: string; path: string; info: Info; mode: "text" | "hex" | "grid"; dirty: boolean;
+type Tab = { id: string; conn: string; name: string; path: string; info: Info; mode: "text" | "hex" | "grid" | "preview" | "split"; dirty: boolean;
   state?: EditorState; meta?: typeof ed.meta; grid?: grid.GridOpts; gridInfo?: string;
   /** A blank page that has never been saved: no path yet, Save asks where to put it. */
   untitled?: boolean };
@@ -622,6 +623,20 @@ let current: Tab | null = null;
 let cursor = { line: 1, col: 1 };
 const saveBtn = $<HTMLButtonElement>("save"), infoBtn = $<HTMLButtonElement>("info");
 const segText = $<HTMLButtonElement>("seg-text"), segHex = $<HTMLButtonElement>("seg-hex"), segGrid = $<HTMLButtonElement>("seg-grid");
+const segSplit = $<HTMLButtonElement>("seg-split"), segPreview = $<HTMLButtonElement>("seg-preview");
+/** Modes with a live editor ("split" is the editor with a Markdown preview beside it). */
+const isEditMode = (m: Tab["mode"]) => m === "text" || m === "split";
+/** Markdown by file name, or (for blank pages and odd names) by the syntax picked in Format ▸ Syntax. */
+const isMarkdown = (t: Tab) => md.MD_EXT.test(t.name) || (t === current ? ed.meta.syntax : t.meta?.syntax) === "Markdown";
+/** Markdown files open in the view last picked for one (Text, Split or Preview). */
+const mdMode = (): Tab["mode"] => { const m = localStorage.getItem("mdMode"); return m === "split" || m === "preview" ? m : "text"; };
+let preview: md.Preview | null = null, previewTimer = 0;
+function dropPreview() { clearTimeout(previewTimer); preview?.dispose(); preview = null; }
+/** Re-render the side-by-side preview shortly after typing stops. */
+function schedulePreview() {
+  clearTimeout(previewTimer);
+  previewTimer = window.setTimeout(() => { if (preview && ed.view) preview.update(ed.view.state.doc.toString()); }, 150);
+}
 /** Files that open in the table view by default. */
 const GRID_EXT = /\.(csv|tsv|tab|psv)$/i;
 const findQ = $<HTMLInputElement>("find-q");
@@ -635,8 +650,8 @@ const beautifyBtn = $<HTMLButtonElement>("beautify");
 beautifyBtn.innerHTML = icon("wand", 18, 1.6);
 
 const editorCb = {
-  onChange: () => setDirty(true),
-  onCursor: (line: number, col: number) => { cursor = { line, col }; if (current?.mode === "text") updateStatusBar(); },
+  onChange: () => { setDirty(true); if (current?.mode === "split") schedulePreview(); },
+  onCursor: (line: number, col: number) => { cursor = { line, col }; if (current && isEditMode(current.mode)) updateStatusBar(); },
 };
 
 function setDirty(d: boolean) { if (current) current.dirty = d; saveBtn.disabled = !d; renderCrumbs(); renderTabs(); }
@@ -691,19 +706,19 @@ function updateStatusBar() {
   const left = $("st-left"); left.textContent = "";
   if (!current) { $("st-pos").textContent = $("st-enc").textContent = $("st-eol").textContent = ""; return; }
   if (current.conn !== "local") { left.append(el("span", "dot6"), document.createTextNode(`Connected to ${connLabel(current.conn)} · `)); }
-  const txt = current.mode === "hex" ? "Binary" : current.mode === "grid" ? current.gridInfo ?? "Table" : ed.meta.syntax === "None" ? "Plain text" : ed.meta.syntax;
+  const txt = current.mode === "hex" ? "Binary" : current.mode === "grid" ? current.gridInfo ?? "Table" : current.mode === "preview" ? "Markdown preview" : ed.meta.syntax === "None" ? "Plain text" : ed.meta.syntax;
   left.append(document.createTextNode(txt));
-  if (current.mode === "text") {
+  if (isEditMode(current.mode)) {
     $("st-pos").textContent = `Ln ${cursor.line}, Col ${cursor.col}`;
     $("st-enc").textContent = ed.meta.encoding.toUpperCase();
     $("st-eol").textContent = { "\n": "LF", "\r\n": "CRLF", "\r": "CR" }[ed.meta.eol] ?? "LF";
-  } else if (current.mode === "grid") {
+  } else if (current.mode === "grid" || current.mode === "preview") {
     $("st-pos").textContent = fmtSize(current.info.size); $("st-enc").textContent = ed.meta.encoding.toUpperCase(); $("st-eol").textContent = "";
   } else { $("st-pos").textContent = fmtSize(current.info.size); $("st-enc").textContent = $("st-eol").textContent = ""; }
 }
 
 function showEmpty() {
-  ed.destroy(); current = null; setDirty(false);
+  ed.destroy(); dropPreview(); current = null; setDirty(false);
   content.innerHTML = `<div class="empty">${icon("file", 40, 1.2)}<div class="a">Select a file on the left</div><div class="b">or press ${key("⌘K")} to search</div></div>`;
   const nb = el("button", "new-blank"); nb.textContent = `New blank page (${key("⌘T")})`; nb.onclick = () => newBlank();
   content.querySelector(".empty")!.append(nb);
@@ -714,7 +729,7 @@ function showEmpty() {
 
 /** Remember the live editor (text, selection, undo history, per-file settings) before leaving a tab. */
 function stash() {
-  if (current && current.mode === "text" && ed.view) { current.state = ed.view.state; current.meta = { ...ed.meta }; }
+  if (current && isEditMode(current.mode) && ed.view) { current.state = ed.view.state; current.meta = { ...ed.meta }; }
   else if (current) current.meta = { ...ed.meta };   // grid/hex: keep the encoding and line endings with the tab
 }
 function resetFind() { findQ.value = ""; $("find-count").textContent = ""; $("find-field").classList.remove("has"); }
@@ -732,7 +747,7 @@ async function openFile(connKey: string, path: string, name: string) {
   try {
     const id = await ensureConn(connKey);
     const info = await invoke<Info>("file_info", { id, path });
-    const t: Tab = { id, conn: connKey, name, path, info, mode: info.binary || info.size > TEXT_LIMIT ? "hex" : GRID_EXT.test(name) ? "grid" : "text", dirty: false };
+    const t: Tab = { id, conn: connKey, name, path, info, mode: info.binary || info.size > TEXT_LIMIT ? "hex" : GRID_EXT.test(name) ? "grid" : md.MD_EXT.test(name) ? mdMode() : "text", dirty: false };
     addRecent(connKey, path, name);
     stash(); tabs.push(t); current = t; resetFind(); $("info-pop").hidden = true;
     Object.assign(ed.meta, { encoding: info.encoding, readonly: false, syntax: "AUTO" });
@@ -779,14 +794,13 @@ async function render() {
   if (!current) return;
   const c = current;
   for (const id of ["seg", "info", "save"]) $(id).hidden = false;
-  $("find-field").hidden = beautifyBtn.hidden = c.mode !== "text";
+  $("find-field").hidden = beautifyBtn.hidden = !isEditMode(c.mode);
   infoBtn.hidden = segHex.hidden = !!c.untitled;
-  segText.classList.toggle("on", c.mode === "text"); segHex.classList.toggle("on", c.mode === "hex"); segGrid.classList.toggle("on", c.mode === "grid");
-  segText.disabled = c.info.size > TEXT_LIMIT;
-  segGrid.hidden = c.info.binary || c.info.size > TEXT_LIMIT;
   if (c.meta) Object.assign(ed.meta, c.meta);
+  syncSeg();
   renderCrumbs();
-  if (c.mode === "grid") {
+  dropPreview();
+  if (c.mode === "grid" || c.mode === "preview") {
     ed.destroy(); $("replace-bar").hidden = true;
     let text: string;
     if (c.state) text = c.state.doc.toString();
@@ -798,15 +812,20 @@ async function render() {
       ed.meta.eol = ed.detectEol(text);
     }
     content.textContent = "";
+    if (c.mode === "preview") {
+      const p = preview = new md.Preview(content, mdHost(c));
+      await p.update(text);
+      if (current === c && preview === p) p.el.focus();
+      syncMenu(); updateStatusBar(); return;
+    }
     grid.mountGrid(content, text, c.grid ?? grid.defaultOpts(), o => (c.grid = o),
       (kind, rows) => { c.gridInfo = `${kind} · ${rows.toLocaleString()} rows`; if (current === c) updateStatusBar(); });
-  } else if (c.mode === "text") {
+  } else if (isEditMode(c.mode)) {
     if (c.state) {
       Object.assign(ed.meta, c.meta);
-      content.textContent = ""; ed.mountState(content, c.state);
+      ed.mountState(editorHost(c), c.state);
     } else if (c.untitled) {
-      content.textContent = "";
-      ed.mount(content, "", editorCb);
+      ed.mount(editorHost(c), "", editorCb);
       await ed.setSyntax(ed.meta.syntax === "AUTO" ? "None" : ed.meta.syntax);
     } else {
       let text: string;
@@ -814,24 +833,84 @@ async function render() {
       catch (e) { ed.destroy(); content.textContent = ""; content.append(el("div", "err", String(e))); syncMenu(); updateStatusBar(); return; }
       if (current !== c) return;
       ed.meta.eol = ed.detectEol(text);
-      content.textContent = "";
-      ed.mount(content, text, editorCb);
+      ed.mount(editorHost(c), text, editorCb);
       await ed.setSyntax(ed.meta.syntax === "AUTO" ? "AUTO" : ed.meta.syntax, c.name);
     }
     const h = ed.view!.state.selection.main.head, l = ed.view!.state.doc.lineAt(h); cursor = { line: l.number, col: h - l.from + 1 };
+    if (c.mode === "split" && preview) {
+      const p = preview, sc = ed.view!.scrollDOM;
+      await p.update(ed.view!.state.doc.toString());
+      // Keep the preview roughly level with the editor: same fraction of the way down.
+      const sync = () => p.scrollTo(sc.scrollTop / Math.max(1, sc.scrollHeight - sc.clientHeight));
+      sc.addEventListener("scroll", sync, { passive: true }); sync();
+    }
   } else { ed.destroy(); $("replace-bar").hidden = true; renderHex(c); }
   syncMenu(); updateStatusBar();
 }
 
-function setMode(m: Tab["mode"]) {
-  if (!current || current.mode === m || (m !== "hex" && current.info.size > TEXT_LIMIT) || (m === "grid" && current.info.binary) || (m === "hex" && current.untitled)) return;
-  stash(); current.mode = m; render().catch(e => (content.textContent = String(e)));
+/** Clears the content area and returns where the editor goes: all of it, or the left half in Split. */
+function editorHost(c: Tab): HTMLElement {
+  content.textContent = "";
+  if (c.mode !== "split") return content;
+  const box = el("div", "md-split"), left = el("div", "md-edit");
+  box.append(left); content.append(box);
+  preview = new md.Preview(box, mdHost(c));
+  return left;
+}
+
+/** What links and images in a Markdown preview can reach: the web via the system browser, files next to this one. */
+function mdHost(c: Tab): md.PreviewHost {
+  const base = c.untitled ? "" : parentOf(c.path);
+  return {
+    openUrl: url => { invoke("open_url", { url }).catch(e => ask("Couldn't open link", `${url}\n${e}`)); },
+    openPath: async rel => {
+      try {
+        const path = await resolvePath(c.conn, rel, base), id = await ensureConn(c.conn);
+        const st = await invoke<{ is_dir: boolean }>("file_stat", { id, path }).catch(() => null);
+        if (!st) { await ask("Link not found", `There is no file at\n${path}`); return; }
+        if (st.is_dir) { showSidebar(); await reveal(c.conn, path); return; }
+        await openFile(c.conn, path, baseName(path)); reveal(c.conn, path);
+      } catch (e) { await ask("Couldn't open link", String(e)); }
+    },
+    loadImage: async rel => {
+      const path = await resolvePath(c.conn, rel, base), id = await ensureConn(c.conn);
+      const info = await invoke<Info>("file_info", { id, path });
+      if (info.size > 20 * 1024 * 1024) return null;
+      const buf = await invoke<ArrayBuffer>("read_chunk", { id, path, offset: 0, len: info.size });
+      const ext = path.split(".").pop()!.toLowerCase();
+      const type = ext === "svg" ? "image/svg+xml" : ext === "jpg" ? "image/jpeg" : `image/${ext}`;
+      return new Blob([buf], { type });
+    },
+  };
+}
+
+/** The Text / Hex / Grid / Split / Preview switch for the current tab. */
+function syncSeg() {
+  const c = current; if (!c) return;
+  const textOk = !c.info.binary && c.info.size <= TEXT_LIMIT, mdOk = textOk && isMarkdown(c);
+  segText.classList.toggle("on", c.mode === "text"); segHex.classList.toggle("on", c.mode === "hex"); segGrid.classList.toggle("on", c.mode === "grid");
+  segSplit.classList.toggle("on", c.mode === "split"); segPreview.classList.toggle("on", c.mode === "preview");
+  segText.disabled = c.info.size > TEXT_LIMIT;
+  segGrid.hidden = !textOk || mdOk;
+  segSplit.hidden = segPreview.hidden = !mdOk;
+}
+
+function setMode(m: Tab["mode"]): Promise<unknown> | undefined {
+  const text = m !== "hex";
+  if (!current || current.mode === m || (text && current.info.size > TEXT_LIMIT) || (text && m !== "text" && current.info.binary) || (m === "hex" && current.untitled)) return;
+  if ((m === "split" || m === "preview") && !isMarkdown(current)) return;
+  if (isEditMode(m) || m === "preview") { if (isMarkdown(current)) localStorage.setItem("mdMode", m); }
+  stash(); current.mode = m;
+  return render().catch(e => (content.textContent = String(e)));
 }
 segText.onclick = () => setMode("text"); segHex.onclick = () => setMode("hex"); segGrid.onclick = () => setMode("grid");
+segSplit.onclick = () => setMode("split"); segPreview.onclick = () => setMode("preview");
+/** ⇧⌘V: Markdown preview on / off. */
+function togglePreview() { if (current && isMarkdown(current)) setMode(current.mode === "preview" ? "text" : "preview"); }
 
 /** The tab's text with its own line endings, from the live editor or the stashed one; null for hex/unread tabs. */
 function tabText(t: Tab): string | null {
-  if (t === current && t.mode === "text" && ed.view) return ed.getText();
+  if (t === current && isEditMode(t.mode) && ed.view) return ed.getText();
   return t.state ? t.state.doc.toString().replace(/\n/g, ed.meta.eol) : null;
 }
 
@@ -887,8 +966,8 @@ async function saveAs() {
   c.conn = conn; c.id = id; c.untitled = false;
   c.path = to; c.name = baseName(to); c.info = { ...c.info, size: text.length };
   setDirty(false); addRecent(c.conn, c.path, c.name);
-  if (c.mode === "text" && (wasUntitled ? ed.meta.syntax === "None" : oldName.split(".").pop() !== c.name.split(".").pop())) await ed.setSyntax("AUTO", c.name);
-  infoBtn.hidden = segHex.hidden = false;
+  if (isEditMode(c.mode) && (wasUntitled ? ed.meta.syntax === "None" : oldName.split(".").pop() !== c.name.split(".").pop())) await ed.setSyntax("AUTO", c.name);
+  infoBtn.hidden = segHex.hidden = false; syncSeg();
   syncMenu(); updateStatusBar(); renderTabs(); renderCrumbs();
   await refreshDir(c.conn, parentOf(to));
 }
@@ -896,7 +975,7 @@ async function saveAs() {
 // ---- beautify ----
 /** Pretty-prints the selection, or the whole document when nothing is selected. One undo step. */
 async function runBeautify() {
-  if (!current || current.mode !== "text" || !ed.view) return;
+  if (!current || !isEditMode(current.mode) || !ed.view) return;
   if (ed.meta.readonly) { await ask("Beautify", "Editing is turned off for this file (Format ▸ Prevent Editing)."); return; }
   const v = ed.view, sel = v.state.selection.main, whole = sel.empty;
   const src = whole ? v.state.doc.toString() : v.state.sliceDoc(sel.from, sel.to);
@@ -971,12 +1050,12 @@ findQ.onkeydown = e => {
   if (e.key === "Enter") { e.preventDefault(); e.shiftKey ? ed.find.prev() : ed.find.next(); updateFindCount(); }
   else if (e.key === "Escape") { findQ.value = ""; ed.clearQuery(); updateFindCount(); ed.view?.focus(); }
 };
-function focusFind() { if (!current || current.mode !== "text") return; findQ.focus(); findQ.select(); }
+function focusFind() { if (!current || !isEditMode(current.mode)) return; findQ.focus(); findQ.select(); }
 $("repl-q").oninput = pushQuery;
 $("repl-one").onclick = () => { ed.find.replaceOne(); updateFindCount(); };
 $("repl-all").onclick = () => { ed.find.replaceAll(); updateFindCount(); };
 $("repl-close").onclick = () => ($("replace-bar").hidden = true);
-function showReplace() { if (!current || current.mode !== "text") return; $("replace-bar").hidden = false; $<HTMLInputElement>("repl-q").focus(); }
+function showReplace() { if (!current || !isEditMode(current.mode)) return; $("replace-bar").hidden = false; $<HTMLInputElement>("repl-q").focus(); }
 
 // ======================= info popover =======================
 const pop = $("info-pop");
@@ -998,7 +1077,7 @@ async function toggleInfo() {
     ["Kind", (c.info.binary ? "Binary" : "Text") + (st.is_symlink ? " · symlink" : "")],
     ["Modified", fmtDate(st.modified)], ["Created", fmtDate(st.created)], ["Permissions", fmtMode(st.mode)],
   ];
-  if (c.mode === "text" && ed.view) rows.push(["Encoding", ed.meta.encoding.toUpperCase()], ["Line endings", { "\n": "LF (Unix)", "\r\n": "CRLF (Windows)", "\r": "CR (classic Mac)" }[ed.meta.eol]!],
+  if (isEditMode(c.mode) && ed.view) rows.push(["Encoding", ed.meta.encoding.toUpperCase()], ["Line endings", { "\n": "LF (Unix)", "\r\n": "CRLF (Windows)", "\r": "CR (classic Mac)" }[ed.meta.eol]!],
     ["Lines", ed.view.state.doc.lines.toLocaleString()], ["Syntax", ed.meta.syntax]);
   pop.textContent = ""; pop.append(el("h4", "", "File info"));
   const tbl = el("table");
@@ -1093,7 +1172,8 @@ async function pickHit(i: number, h: Hit) {
   hitRows[hitSel]?.classList.remove("sel"); hitSel = i; hitRows[i].classList.add("sel"); hitRows[i].scrollIntoView({ block: "nearest" });
   if (!scope) return;
   if (!(current && current.conn === scope.conn && current.path === h.path)) await openFile(scope.conn, h.path, h.name);
-  if (current?.path === h.path && current.mode === "text") ed.goToLine(h.line);
+  if (current?.path === h.path && current.mode === "preview") await setMode("text");
+  if (current?.path === h.path && isEditMode(current.mode)) ed.goToLine(h.line);
 }
 fifQ.oninput = () => { clearTimeout(debounce); debounce = window.setTimeout(runSearch, 250); };
 $("search-panel").addEventListener("keydown", e => {
@@ -1161,12 +1241,16 @@ function palRefresh() {
     const acts: PalItem[] = [];
     acts.push({ kind: "action", label: "New blank page", shortcut: key("⌘T"), run: () => newBlank() });
     if (!isVirtual(rail)) acts.push({ kind: "action", label: "Go to folder…", shortcut: key("⇧⌘L"), run: () => focusPathBar() });
-    if (current?.mode === "text") acts.push({ kind: "action", label: "Beautify (format SQL, JSON, XML…)", shortcut: isMac ? "⌥⇧F" : "Shift+Alt+F", run: () => runBeautify() });
+    if (current && isEditMode(current.mode)) acts.push({ kind: "action", label: "Beautify (format SQL, JSON, XML…)", shortcut: isMac ? "⌥⇧F" : "Shift+Alt+F", run: () => runBeautify() });
     if (current && !current.untitled) {
       acts.push({ kind: "action", label: "Reveal in sidebar", run: () => { showSidebar(); reveal(current!.conn, current!.path); } });
       acts.push({ kind: "action", label: current.mode === "hex" ? "Show as text" : "Show as hex", shortcut: key("⇧⌘H"), run: () => setMode(current!.mode === "hex" ? "text" : "hex") });
       if (!current.info.binary && current.info.size <= TEXT_LIMIT) acts.push({ kind: "action", label: current.mode === "grid" ? "Show as text" : "Show as table (CSV / fixed width)", run: () => setMode(current!.mode === "grid" ? "text" : "grid") });
       acts.push({ kind: "action", label: "File info", shortcut: key("⌘I"), run: toggleInfo });
+    }
+    if (current && isMarkdown(current) && !current.info.binary && current.info.size <= TEXT_LIMIT) {
+      acts.push({ kind: "action", label: current.mode === "preview" ? "Edit Markdown" : "Preview Markdown", shortcut: key("⇧⌘V"), run: togglePreview });
+      acts.push({ kind: "action", label: current.mode === "split" ? "Close side-by-side preview" : "Markdown: edit and preview side by side", run: () => setMode(current!.mode === "split" ? "text" : "split") });
     }
     acts.push({ kind: "action", label: "Add connection…", run: () => openNewConn() });
     for (const a of acts) if (!q || a.label.toLowerCase().includes(q.toLowerCase())) palItems.push(a);
@@ -1238,12 +1322,12 @@ async function onMenu(id: string) {
     return;
   }
   switch (kind) {
-    case "syntax": await ed.setSyntax(val, current?.name ?? ""); break;
-    case "syntax-reset": await ed.setSyntax("AUTO", current?.name ?? ""); break;
+    case "syntax": await ed.setSyntax(val, current?.name ?? ""); syncSeg(); break;
+    case "syntax-reset": await ed.setSyntax("AUTO", current?.name ?? ""); syncSeg(); break;
     case "eol": ed.meta.eol = { lf: "\n", crlf: "\r\n", cr: "\r" }[val]!; if (ed.view) setDirty(true); break;
     case "enc":
       ed.meta.encoding = val;
-      if (current?.mode === "text" && !current.dirty) { current.state = undefined; await render(); } else if (ed.view) setDirty(true);
+      if (current && isEditMode(current.mode) && !current.dirty) { current.state = undefined; await render(); } else if (ed.view) setDirty(true);
       break;
     case "font": p.fontSize = val === "bigger" ? Math.min(40, p.fontSize + 1) : val === "smaller" ? Math.max(8, p.fontSize - 1) : ed.DEFAULT_FONT; break;
     case "theme": p.theme = val as any; break;
@@ -1278,6 +1362,7 @@ addEventListener("keydown", e => {
   else if (k === "f" && e.shiftKey) { e.preventDefault(); openSearch(); }
   else if (k === "i") { e.preventDefault(); toggleInfo(); }
   else if (k === "h" && e.shiftKey) { e.preventDefault(); if (current) setMode(current.mode === "hex" ? "text" : "hex"); }
+  else if (k === "v" && e.shiftKey && !e.altKey && current && isMarkdown(current)) { e.preventDefault(); togglePreview(); }
 });
 
 // ======================= add-connection dialog =======================

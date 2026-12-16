@@ -459,6 +459,27 @@ fn deliver_paths(app: &AppHandle, paths: Vec<String>) {
     }
 }
 
+/// Open a link from the Markdown preview in the system browser or mail app. Only web and mail links.
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    let lower = url.to_ascii_lowercase();
+    let allowed = ["https://", "http://", "mailto:"].iter().any(|p| lower.starts_with(p));
+    if !allowed || url.chars().any(|c| c.is_control() || c == ' ') {
+        return Err("Only web (http/https) and mail links can be opened.".into());
+    }
+    #[cfg(target_os = "macos")]
+    let mut cmd = std::process::Command::new("open");
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = std::process::Command::new("xdg-open");
+    cmd.arg(&url).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn take_open_paths(state: State<PendingOpen>) -> Vec<String> {
     state.0.lock().unwrap().take().unwrap_or_default()
@@ -496,6 +517,7 @@ pub fn run() {
         })
         .manage(Connections { map: Mutex::new(map), next: Mutex::new(0) })
         .invoke_handler(tauri::generate_handler![
+            open_url,
             connect_sftp, disconnect, home_dir, list_dir, file_info, read_chunk, read_text, write_text, build_menu, set_menu_checks, file_stat, file_hash, secret_set, secret_get, secret_delete, list_files, search_files, cancel_search, fs_create, fs_rename, fs_delete,
             take_open_paths, shell_integration, local_is_network
         ])
