@@ -232,3 +232,16 @@ body.resizing, body.resizing * { cursor:col-resize !important; }
 .empty .new-blank { margin-top:14px; padding:5px 14px; border-radius:6px; background:var(--seg); font-size:12px; color:var(--t1); pointer-events:auto; }
 .empty .new-blank:hover { background:var(--hover); }
 dialog .row .grow { flex:1; }
+
+/* collapse / pin the folders pane */
+#app { position:relative; }
+#rail { position:relative; z-index:31; }
+#side-head { gap:4px; } #side-head .titles { margin-right:4px; }
+#pin-btn svg { transition:transform .12s ease-out; }
+#pin-btn.off svg { transform:rotate(45deg); }
+#show-side { margin-left:-10px; flex:none; }
+body.side-collapsed #sidebar, body.side-collapsed #splitter, body.autohide #splitter { display:none; }
+body.autohide #sidebar { position:absolute; top:0; bottom:0; left:80px; z-index:30; transform:translateX(-100%); visibility:hidden;
+  transition:transform .18s ease-out, visibility 0s linear .18s; }
+body.autohide.peek #sidebar { transform:none; visibility:visible; transition:transform .18s ease-out; box-shadow:6px 0 24px rgba(0,0,0,.16); }
+:root[data-theme=dark] body.autohide.peek #sidebar { box-shadow:6px 0 24px rgba(0,0,0,.5); }

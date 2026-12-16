@@ -154,6 +154,73 @@ function addRecent(conn: string, path: string, name: string) {
 /** Rail entries that list items from several places instead of one folder tree. */
 const isVirtual = (k: string) => k === "fav" || k === "recent";
 
+// ======================= collapse / pin the folders pane =======================
+// Pinned (default): the pane sits beside the editor and can be collapsed (⌘B, the button, or clicking the
+// active rail icon). Unpinned: it auto-hides and slides out over the editor while the pointer is on the rail.
+const sideEl = $("sidebar"), railEl = $("rail");
+let sidePinned = localStorage.getItem("sidePinned") !== "0";
+let sideCollapsed = localStorage.getItem("sideCollapsed") === "1";
+let peekTimer: number | undefined;
+
+function applySide() {
+  const b = document.body.classList;
+  b.toggle("autohide", !sidePinned);
+  b.toggle("side-collapsed", sidePinned && sideCollapsed);
+  if (sidePinned) b.remove("peek");
+  const pin = $("pin-btn");
+  pin.classList.toggle("off", !sidePinned);
+  pin.title = sidePinned ? "Unpin: auto-hide the folders pane and show it on hover" : "Pin the folders pane open";
+  $("collapse-btn").hidden = !sidePinned;
+  $("show-side").hidden = !(sidePinned && sideCollapsed);
+  localStorage.setItem("sidePinned", sidePinned ? "1" : "0");
+  localStorage.setItem("sideCollapsed", sideCollapsed ? "1" : "0");
+}
+function setPinned(on: boolean) {
+  sidePinned = on; sideCollapsed = false;
+  applySide(); syncMenu();
+  if (!on) { peek(true); schedulePeekClose(); }   // stay out while the pointer is still on it
+}
+function setCollapsed(on: boolean) { sideCollapsed = on; applySide(); }
+function peek(on: boolean) { clearTimeout(peekTimer); document.body.classList.toggle("peek", on && !sidePinned); }
+const peeking = () => document.body.classList.contains("peek");
+/** ⌘B: collapse/expand when pinned, slide in/out when auto-hiding. */
+function toggleSidebar() { if (sidePinned) setCollapsed(!sideCollapsed); else peek(!peeking()); }
+/** Bring the pane into view for an action that needs it (Find in files, path bar, Reveal). */
+function showSidebar() { if (sidePinned) { if (sideCollapsed) setCollapsed(false); } else peek(true); }
+/** Something still needs the auto-hidden pane: the pointer, focus, a menu or dialog, a drag. */
+const holdsPeek = () => sideEl.matches(":hover") || railEl.matches(":hover") || !!sideEl.querySelector("input:focus")
+  || !$("ctx").hidden || !!document.querySelector("dialog[open]") || document.body.classList.contains("resizing");
+function schedulePeekClose(ms = 350) {
+  if (sidePinned) return;
+  clearTimeout(peekTimer);
+  peekTimer = setTimeout(() => { if (!holdsPeek()) peek(false); }, ms);
+}
+function railClick(key: RailKey) {
+  if (sidePinned) {
+    if (sideCollapsed) setCollapsed(false);
+    else if (key === rail) { setCollapsed(true); return; }   // like VS Code: the active icon hides the pane
+  } else if (peeking() && key === rail) { peek(false); return; }
+  else peek(true);
+  showRail(key);
+}
+$("pin-btn").innerHTML = icon("pin", 15, 1.8);
+$("collapse-btn").innerHTML = icon("panel-close", 16, 1.7);
+$("show-side").innerHTML = icon("panel-open", 16, 1.7);
+$("pin-btn").onclick = () => setPinned(!sidePinned);
+$("collapse-btn").onclick = () => setCollapsed(true);
+$("show-side").onclick = () => setCollapsed(false);
+$("rail-items").addEventListener("mouseenter", () => {
+  if (sidePinned) return;
+  clearTimeout(peekTimer);
+  peekTimer = setTimeout(() => { if (railEl.matches(":hover")) peek(true); }, 200);
+});
+for (const e of [sideEl, railEl]) e.addEventListener("mouseleave", () => schedulePeekClose());
+sideEl.addEventListener("mouseenter", () => { if (peeking()) clearTimeout(peekTimer); });
+sideEl.addEventListener("focusout", () => schedulePeekClose());
+$("editor-col").addEventListener("mouseenter", () => schedulePeekClose(150));
+for (const d of document.querySelectorAll("dialog")) d.addEventListener("close", () => schedulePeekClose());
+applySide();
+
 // ======================= rail & sidebar =======================
 type RailKey = string; // "fav" | "home" | "computer" | saved conn id
 let rail: RailKey = "home";
@@ -166,7 +233,7 @@ function renderRail() {
     const b = el("button", "rail-item" + (rail === key ? " on" : ""), icon(ic, 18, 1.6));
     b.title = title;
     if (st) b.append(el("span", "dot " + (st === "connected" ? "" : st)));
-    b.onclick = () => showRail(key);
+    b.onclick = () => railClick(key);
     box.append(b);
   };
   item("fav", "star", "Favorites");
@@ -177,7 +244,7 @@ function renderRail() {
     const b = el("button", "rail-item" + (rail === c.id ? " on" : ""), icon("server", 18, 1.6));
     b.title = `${c.name || c.host} — ${c.user}@${c.host}`;
     const st = status.get(c.id); if (st) b.append(el("span", "dot " + (st === "connected" ? "" : st)));
-    b.onclick = () => showRail(c.id);
+    b.onclick = () => railClick(c.id);
     b.oncontextmenu = ev => { ev.preventDefault(); showCtx(ev, [["Edit connection…", () => editConn(c)], ["Remove connection", () => removeConn(c)]]); };
     box.append(b);
   }
@@ -334,7 +401,7 @@ pathQ.oninput = () => pathQ.classList.remove("bad");
 pathQ.onkeydown = ev => { if (ev.key === "Escape") { pathQ.blur(); pathQ.value = rootShown.get(rail) ?? ""; pathQ.classList.remove("bad"); } };
 pathQ.onblur = () => setTimeout(() => { if (!pathQ.classList.contains("bad")) syncPathBar(); }, 150);
 upBtn.onclick = () => { const p = rootShown.get(rail); if (p !== undefined && !isTopPath(p)) navigate(rail, upOf(railRoot(rail).conn, p)); };
-function focusPathBar() { if (isVirtual(rail)) showRail("home"); pathQ.focus(); pathQ.select(); }
+function focusPathBar() { showSidebar(); if (isVirtual(rail)) showRail("home"); pathQ.focus(); pathQ.select(); }
 /** Which sidebar entry shows files of `conn` (local files go to Home when they are under it). */
 const railFor = (conn: string, path: string) => (conn !== "local" ? conn : homePath && (path === homePath || path.startsWith(homePath + sepOf(homePath))) ? "home" : "computer");
 
@@ -580,7 +647,7 @@ function renderCrumbs() {
   const c = current;
   if (c.conn !== "local") {
     const chip = el("span", "conn-chip", icon("server", 13, 1.8)); chip.append(document.createTextNode(connLabel(c.conn)));
-    chip.title = "Show this connection in the sidebar"; chip.onclick = () => showRail(c.conn);
+    chip.title = "Show this connection in the sidebar"; chip.onclick = () => { showSidebar(); showRail(c.conn); };
     box.append(chip, el("span", "sepc", "›"));
   }
   const sep = sepOf(c.path);
@@ -954,7 +1021,7 @@ function scopeLabel(s: Scope) {
 }
 async function openSearch(s?: Scope) {
   s ??= await currentScope();
-  scope = s; setSearchMode(true);
+  scope = s; showSidebar(); setSearchMode(true);
   $("fif-scope").textContent = "in " + scopeLabel(s);
   fifQ.focus(); fifQ.select();
   if (fifQ.value) runSearch();
@@ -1075,7 +1142,7 @@ function palRefresh() {
     if (!isVirtual(rail)) acts.push({ kind: "action", label: "Go to folder…", shortcut: key("⇧⌘L"), run: () => focusPathBar() });
     if (current?.mode === "text") acts.push({ kind: "action", label: "Beautify (format SQL, JSON, XML…)", shortcut: isMac ? "⌥⇧F" : "Shift+Alt+F", run: () => runBeautify() });
     if (current && !current.untitled) {
-      acts.push({ kind: "action", label: "Reveal in sidebar", run: () => reveal(current!.conn, current!.path) });
+      acts.push({ kind: "action", label: "Reveal in sidebar", run: () => { showSidebar(); reveal(current!.conn, current!.path); } });
       acts.push({ kind: "action", label: current.mode === "hex" ? "Show as text" : "Show as hex", shortcut: key("⇧⌘H"), run: () => setMode(current!.mode === "hex" ? "text" : "hex") });
       if (!current.info.binary && current.info.size <= TEXT_LIMIT) acts.push({ kind: "action", label: current.mode === "grid" ? "Show as text" : "Show as table (CSV / fixed width)", run: () => setMode(current!.mode === "grid" ? "text" : "grid") });
       acts.push({ kind: "action", label: "File info", shortcut: key("⌘I"), run: toggleInfo });
@@ -1125,6 +1192,7 @@ function syncMenu() {
   if (p.invisibles) on.push("invisibles"); if (p.guides) on.push("guides"); if (p.pageGuide) on.push("pageguide");
   if (p.wrap) on.push("wrap"); if (ed.meta.readonly) on.push("readonly");
   if (explorerMenuOn()) on.push("explorer-menu");
+  if (sidePinned) on.push("sidebar-pin");
   invoke("set_menu_checks", { on });
 }
 async function onMenu(id: string) {
@@ -1136,9 +1204,11 @@ async function onMenu(id: string) {
     else if (val === "refresh") refreshView();
     else if (val === "newblank") once("newblank", newBlank);
     else if (val === "goto") focusPathBar();
+    else if (val === "sidebar") once("sidebar", toggleSidebar);
     else { const s = await currentScope(); createItem(s.conn, s.path, val === "newfolder"); }
     return;
   }
+  if (id === "sidebar-pin") { setPinned(!sidePinned); return; }
   if (id === "beautify") { once("beautify", runBeautify); return; }
   if (id === "explorer-menu") { await setExplorerMenu(!explorerMenuOn()); syncMenu(); return; }
   if (kind === "find") {
@@ -1177,8 +1247,9 @@ addEventListener("keydown", e => {
   if (e.key === "F5") { e.preventDefault(); refreshView(); return; }
   if (e.key === "F2" && selectedRow && !(e.target instanceof HTMLInputElement)) { renameFns.get(selectedRow)?.(); return; }
   if (e.altKey && e.shiftKey && !mod && e.code === "KeyF") { e.preventDefault(); once("beautify", runBeautify); return; }
-  if (!mod) { if (e.key === "Escape") { if (!pop.hidden) pop.hidden = true; } return; }
+  if (!mod) { if (e.key === "Escape") { if (!pop.hidden) pop.hidden = true; else if (peeking() && !holdsPeek()) peek(false); } return; }
   if (k === "t" && !e.shiftKey) { e.preventDefault(); once("newblank", newBlank); return; }
+  if (k === "b" && !e.shiftKey && !e.altKey) { e.preventDefault(); once("sidebar", toggleSidebar); return; }
   if (k === "l" && e.shiftKey) { e.preventDefault(); focusPathBar(); return; }
   if (k === "s") { e.preventDefault(); e.shiftKey ? once("saveas", saveAs) : once("save", save); }
   else if (k === "k") { e.preventDefault(); pal.hidden ? openPalette(false) : closePalette(); }
@@ -1249,7 +1320,8 @@ $("refresh-btn").onclick = () => refreshView();
 // ======================= resizable sidebar =======================
 {
   const side = $("sidebar"), split = $("splitter"), MIN = 160, DEF = 240;
-  const clamp = (w: number) => Math.round(Math.max(MIN, Math.min(w, innerWidth - side.getBoundingClientRect().left - 320)));
+  // Measured from the rail, not the pane: a collapsed or slid-away pane has no useful position.
+  const clamp = (w: number) => Math.round(Math.max(MIN, Math.min(w, innerWidth - $("rail").getBoundingClientRect().right - 320)));
   const apply = (w: number) => (side.style.width = clamp(w) + "px");
   apply(Number(localStorage.getItem("sideW")) || DEF);
   split.onpointerdown = ev => {
@@ -1262,7 +1334,7 @@ $("refresh-btn").onclick = () => refreshView();
     };
   };
   split.ondblclick = () => { apply(DEF); localStorage.setItem("sideW", String(DEF)); };
-  addEventListener("resize", () => apply(side.getBoundingClientRect().width));
+  addEventListener("resize", () => apply(parseFloat(side.style.width) || DEF));
 }
 
 // ======================= "Open with FolderPad" =======================
@@ -1302,7 +1374,8 @@ getCurrentWindow().onCloseRequested(async ev => {
 
 // ======================= boot =======================
 beautifyBtn.title = `Beautify: format SQL, JSON, XML, HTML… (${isMac ? "⌥⇧F" : "Shift+Alt+F"})`; upBtn.title = "Parent folder";
-$("fif-btn").title = `Find in files (${key("⇧⌘F")})`; $("refresh-btn").title = `Refresh (${key("⌘R")})`; infoBtn.title = `File info (${key("⌘I")})`;
+$("fif-btn").title = `Find in files (${key("⇧⌘F")})`; $("collapse-btn").title = `Hide folders pane (${key("⌘B")})`;
+$("show-side").title = `Show folders pane (${key("⌘B")})`; $("refresh-btn").title = `Refresh (${key("⌘R")})`; infoBtn.title = `File info (${key("⌘I")})`;
 document.querySelector("#find-field kbd")!.textContent = key("⌘F");
 (async () => {
   homePath = await homeOf("local");
