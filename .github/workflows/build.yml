@@ -6,6 +6,18 @@ name: Build
 #   FolderPad-macos-arm64-<version> / FolderPad-macos-x64-<version>: .dmg
 #   FolderPad-linux-<version>: .deb, .rpm, .AppImage
 #   FolderPad-windows-<version>: .msi, setup .exe
+#
+# macOS signing and notarization (optional, set as repository secrets):
+#   APPLE_CERTIFICATE           base64 of the "Developer ID Application" .p12
+#   APPLE_CERTIFICATE_PASSWORD  password chosen when exporting the .p12
+#   APPLE_SIGNING_IDENTITY      optional, e.g. "Developer ID Application: Name (TEAMID)";
+#                               read from the certificate when left out
+#   APPLE_API_ISSUER, APPLE_API_KEY, APPLE_API_PRIVATE_KEY
+#                               App Store Connect API key (issuer id, key id, .p8 contents)
+#                               used to notarize; APPLE_ID + APPLE_PASSWORD (app-specific)
+#                               + APPLE_TEAM_ID work instead
+# Without the certificate the app is ad-hoc signed: macOS then shows
+# "Apple could not verify..." (Open Anyway in Privacy & Security) instead of "damaged".
 on:
   push:
     tags: ["v*"]
@@ -73,6 +85,66 @@ jobs:
           echo "FOLDERPAD_VERSION=$base.$count" >> "$GITHUB_ENV"
           npm pkg set version="$base.$count"
           echo "Building FolderPad $base.$count (${GITHUB_SHA::7}) from ${GITHUB_REF_NAME}"
+
+      - name: macOS signing setup
+        if: startsWith(matrix.os, 'macos')
+        shell: bash
+        env:
+          CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          API_KEY: ${{ secrets.APPLE_API_KEY }}
+          API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          AID: ${{ secrets.APPLE_ID }}
+          AID_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          # Pass a value on to later steps (multi-line safe).
+          put() { { echo "$1<<__EOF__"; printf '%s\n' "$2"; echo "__EOF__"; } >> "$GITHUB_ENV"; }
+
+          if [ -z "$CERT" ] || [ -z "$CERT_PASSWORD" ]; then
+            echo "::warning::No APPLE_CERTIFICATE secret: building an ad-hoc signed, unnotarized app."
+            put APPLE_SIGNING_IDENTITY "-"
+            exit 0
+          fi
+
+          put APPLE_CERTIFICATE "$CERT"
+          put APPLE_CERTIFICATE_PASSWORD "$CERT_PASSWORD"
+
+          if [ -z "$SIGNING_IDENTITY" ]; then
+            # Read the identity name from the certificate in a throwaway keychain.
+            kc="$RUNNER_TEMP/identity.keychain-db"
+            echo "$CERT" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+            security create-keychain -p tmp "$kc"
+            security unlock-keychain -p tmp "$kc"
+            security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$CERT_PASSWORD" -T /usr/bin/codesign >/dev/null
+            SIGNING_IDENTITY=$(security find-identity -v -p codesigning "$kc" | grep -o '"Developer ID Application[^"]*"' | head -1 | tr -d '"')
+            security delete-keychain "$kc"
+            rm -f "$RUNNER_TEMP/cert.p12"
+            if [ -z "$SIGNING_IDENTITY" ]; then
+              echo "::error::The certificate holds no 'Developer ID Application' identity. Export that certificate with its private key."
+              exit 1
+            fi
+          fi
+          echo "Signing as: $SIGNING_IDENTITY"
+          put APPLE_SIGNING_IDENTITY "$SIGNING_IDENTITY"
+
+          if [ -n "$API_ISSUER" ] && [ -n "$API_KEY" ] && [ -n "$API_PRIVATE_KEY" ]; then
+            keyfile="$RUNNER_TEMP/AuthKey_$API_KEY.p8"
+            printf '%s\n' "$API_PRIVATE_KEY" > "$keyfile"
+            put APPLE_API_ISSUER "$API_ISSUER"
+            put APPLE_API_KEY "$API_KEY"
+            put APPLE_API_KEY_PATH "$keyfile"
+            echo "Notarizing with the App Store Connect API key."
+          elif [ -n "$AID" ] && [ -n "$AID_PASSWORD" ] && [ -n "$TEAM_ID" ]; then
+            put APPLE_ID "$AID"
+            put APPLE_PASSWORD "$AID_PASSWORD"
+            put APPLE_TEAM_ID "$TEAM_ID"
+            echo "Notarizing with the Apple ID."
+          else
+            echo "::warning::No notarization credentials: the app is signed but not notarized, so Gatekeeper will still warn."
+          fi
 
       - uses: tauri-apps/tauri-action@v0
         env:
