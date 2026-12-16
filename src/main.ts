@@ -5,6 +5,8 @@ import type { EditorState } from "@codemirror/state";
 import { icon } from "./icons";
 import * as grid from "./grid";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import * as beautify from "./beautify";
 import "./styles.css";
 
 type Entry = { name: string; path: string; is_dir: boolean; size: number };
@@ -53,14 +55,20 @@ const connLabel = (key: string) => { const c = saved.find(s => s.id === key); re
 // ---- themed prompts ----
 const askDlg = $<HTMLDialogElement>("ask-dialog");
 let askRemember = false;
-function ask(title: string, msg: string, opts: { secret?: boolean; input?: boolean; remember?: boolean; value?: string } = {}): Promise<string | null> {
+/** What `ask` resolves to when its optional third button is pressed. */
+const ALT = "\u0000alt";
+/** Resolves to the input's value (or "ok"), ALT for the optional third button, or null for Cancel. */
+function ask(title: string, msg: string, opts: { secret?: boolean; input?: boolean; remember?: boolean; value?: string; ok?: string; alt?: string } = {}): Promise<string | null> {
   $("ask-title").textContent = title; $("ask-msg").textContent = msg;
+  $("ask-ok").textContent = opts.ok ?? "OK";
+  const alt = $("ask-alt"); alt.hidden = !opts.alt; alt.textContent = opts.alt ?? "";
   const inp = $<HTMLInputElement>("ask-input"); inp.hidden = !opts.input; inp.value = opts.value ?? ""; inp.type = opts.secret ? "password" : "text";
   const rem = $<HTMLInputElement>("ask-remember"); $("ask-remember-row").hidden = !opts.remember; rem.checked = !!opts.remember;
   return new Promise(res => {
     let result: string | null = null;
     $("ask-ok").onclick = () => { result = opts.input ? inp.value : "ok"; askRemember = rem.checked; };
     $("ask-cancel").onclick = () => askDlg.close();
+    alt.onclick = () => { result = ALT; askDlg.close(); };
     askDlg.onclose = () => res(result);
     askDlg.showModal(); if (opts.input) inp.focus();
   });
@@ -190,23 +198,30 @@ function removeConn(c: SavedConn) {
   secretDel(`${c.id}:password`); secretDel(`${c.id}:passphrase`);
   saved.splice(saved.indexOf(c), 1); persist();
   favs = favs.filter(f => f.conn !== c.id); localStorage.setItem("favs", JSON.stringify(favs));
-  views.get(c.id)?.remove(); views.delete(c.id);
+  views.get(c.id)?.remove(); views.delete(c.id); rootOverride.delete(c.id); rootShown.delete(c.id);
   if (rail === c.id) showRail("home"); else renderRail();
 }
 
-function railRoot(key: RailKey): { conn: string; path: () => Promise<string> } {
+/** Where each sidebar entry starts, before the user goes somewhere else with ↑ / Go. */
+function defaultRoot(key: RailKey): { conn: string; path: () => Promise<string> } {
   if (key === "home") return { conn: "local", path: async () => homePath };
   if (key === "computer") return { conn: "local", path: async () => (isWin() ? "" : "/") };
   const c = saved.find(s => s.id === key)!;
   return { conn: key, path: async () => c.path || homeOf(await ensureConn(key)) };
+}
+/** Folder the user navigated to in a sidebar entry (path bar, ↑, "Open here"). */
+const rootOverride = new Map<RailKey, string>();
+function railRoot(key: RailKey): { conn: string; path: () => Promise<string> } {
+  const d = defaultRoot(key), o = rootOverride.get(key);
+  return o === undefined ? d : { conn: d.conn, path: async () => o };
 }
 
 function setHeader(key: RailKey) {
   let t = "", s = "";
   if (key === "fav") { t = "Favorites"; s = "Pinned items"; }
   else if (key === "recent") { t = "Recent"; s = "Last opened files"; }
-  else if (key === "home") { t = homePath.split(/[\\/]/).filter(Boolean).pop() || "Home"; s = homePath; }
-  else if (key === "computer") { t = "Computer"; s = "Local volumes"; }
+  else if (key === "home") { t = homePath.split(/[\\/]/).filter(Boolean).pop() || "Home"; s = "This computer"; }
+  else if (key === "computer") { t = "Computer"; s = "This computer"; }
   else { const c = saved.find(x => x.id === key); if (c) { t = c.name || c.host; s = `${c.host} · SFTP`; } }
   $("side-title").textContent = t; $("side-sub").textContent = s;
   $("edit-conn").hidden = !saved.some(x => x.id === key);
@@ -216,6 +231,7 @@ function showRail(key: RailKey) {
   rail = key; setSearchMode(false);
   renderRail(); setHeader(key);
   for (const [k, v] of views) v.hidden = k !== key;
+  syncPathBar();
   if (!views.has(key) || views.get(key)!.dataset.failed) buildView(key);
 }
 
@@ -243,9 +259,84 @@ async function buildView(key: RailKey) {
     return;
   }
   const root = railRoot(key);
-  try { await mountDir(v, root.conn, await root.path(), 0); }
+  try {
+    const path = await root.path();
+    rootShown.set(key, path); if (rail === key) syncPathBar();
+    await mountDir(v, root.conn, path, 0);
+  }
   catch (e) { v.dataset.failed = "1"; v.textContent = ""; v.append(el("div", "err", String(e))); }
 }
+
+// ---- path bar: ↑, a path box and Go ----
+const rootShown = new Map<RailKey, string>();   // the folder each sidebar entry is showing now
+const pathQ = $<HTMLInputElement>("path-q"), upBtn = $<HTMLButtonElement>("up-btn");
+upBtn.innerHTML = icon("up", 14, 2);
+const isTopPath = (p: string) => p === "" || p === "/";
+function syncPathBar() {
+  const bar = $("pathbar"); bar.hidden = isVirtual(rail);
+  if (bar.hidden) return;
+  const p = rootShown.get(rail);
+  if (document.activeElement !== pathQ) { pathQ.value = p ?? ""; pathQ.classList.remove("bad"); pathQ.title = ""; }
+  pathQ.placeholder = p === "" ? "This PC — type a folder path" : "Type a folder path";
+  upBtn.disabled = p === undefined || isTopPath(p);
+}
+/** Parent folder for ↑. A Windows drive root goes up to the drive list (""). */
+function upOf(conn: string, p: string) {
+  if (conn === "local" && isWin() && /^[A-Za-z]:\\?$/.test(p)) return "";
+  return parentOf(p);
+}
+/** Make `raw` absolute (relative to `base`, with ~ for home) and resolve . and .. */
+async function resolvePath(conn: string, raw: string, base: string): Promise<string> {
+  const win = conn === "local" && isWin();
+  let p = raw.trim().replace(/^["']|["']$/g, "");
+  if (p === "~" || /^~[\\/]/.test(p)) p = (conn === "local" ? homePath : await homeOf(await ensureConn(conn))) + p.slice(1);
+  if (win) p = p.replace(/\//g, "\\");
+  const sep = win ? "\\" : "/";
+  const abs = win ? /^([A-Za-z]:|\\\\)/.test(p) : p.startsWith("/");
+  if (!abs) p = base ? joinPath(base, p) : p;
+  if (win && /^[A-Za-z]:$/.test(p)) return p + "\\";
+  const m = win ? p.match(/^([A-Za-z]:\\|\\\\[^\\]+\\[^\\]+\\?)/) : null;
+  const head = m ? m[0].replace(/\\?$/, "\\") : win ? "" : "/";
+  const out: string[] = [];
+  for (const part of p.slice(m ? m[0].length : 0).split(sep)) {
+    if (!part || part === ".") continue;
+    if (part === "..") out.pop(); else out.push(part);
+  }
+  const res = head + out.join(sep);
+  return m && !out.length ? head : res.length > 1 && res.endsWith(sep) ? res.slice(0, -1) : res;
+}
+/** Show `path` as the root of sidebar entry `key`. */
+async function navigate(key: RailKey, path: string) {
+  rootOverride.set(key, path); rootShown.set(key, path);
+  views.get(key)?.remove(); views.delete(key);
+  if (lastSel && lastSel.conn === railRoot(key).conn) lastSel = null;
+  if (rail !== key) showRail(key); else { syncPathBar(); await buildView(key); }
+}
+/** The path bar's Go: a folder becomes the sidebar root; a file opens (its folder becomes the root). */
+async function goTo(raw: string) {
+  if (isVirtual(rail)) return;
+  const key = rail, conn = railRoot(key).conn;
+  try {
+    const path = await resolvePath(conn, raw, rootShown.get(key) ?? "");
+    if (conn === "local" && isWin() && path === "") { pathQ.blur(); await navigate(key, ""); return; }
+    const id = await ensureConn(conn);
+    const st = await invoke<{ is_dir: boolean }>("file_stat", { id, path }).catch(() => null);
+    if (!st) { pathQ.classList.add("bad"); pathQ.title = `Not found: ${path}`; return; }
+    pathQ.classList.remove("bad"); pathQ.title = ""; pathQ.blur();
+    if (st.is_dir) { await navigate(key, path); return; }
+    await navigate(key, parentOf(path));
+    await openFile(conn, path, baseName(path));
+    reveal(conn, path);
+  } catch (e) { pathQ.classList.add("bad"); pathQ.title = String(e); }
+}
+$("pathbar").onsubmit = ev => { ev.preventDefault(); goTo(pathQ.value); };
+pathQ.oninput = () => pathQ.classList.remove("bad");
+pathQ.onkeydown = ev => { if (ev.key === "Escape") { pathQ.blur(); pathQ.value = rootShown.get(rail) ?? ""; pathQ.classList.remove("bad"); } };
+pathQ.onblur = () => setTimeout(() => { if (!pathQ.classList.contains("bad")) syncPathBar(); }, 150);
+upBtn.onclick = () => { const p = rootShown.get(rail); if (p !== undefined && !isTopPath(p)) navigate(rail, upOf(railRoot(rail).conn, p)); };
+function focusPathBar() { if (isVirtual(rail)) showRail("home"); pathQ.focus(); pathQ.select(); }
+/** Which sidebar entry shows files of `conn` (local files go to Home when they are under it). */
+const railFor = (conn: string, path: string) => (conn !== "local" ? conn : homePath && (path === homePath || path.startsWith(homePath + sepOf(homePath))) ? "home" : "computer");
 
 // ---- tree ----
 let selectedRow: HTMLElement | null = null;
@@ -284,7 +375,7 @@ function makeRow(e: { name: string; path: string; is_dir: boolean }, connKey: st
   row.oncontextmenu = ev => {
     ev.preventDefault(); select(row); lastSel = { conn: connKey, path: e.path, is_dir: e.is_dir };
     const items: [string, () => void][] = [];
-    if (e.is_dir) items.push(["New File…", () => createItem(connKey, e.path, false)], ["New Folder…", () => createItem(connKey, e.path, true)], ["Find in folder…", () => openSearch({ conn: connKey, path: e.path })]);
+    if (e.is_dir) items.push(["Open here", () => navigate(railFor(connKey, e.path), e.path)], ["New File…", () => createItem(connKey, e.path, false)], ["New Folder…", () => createItem(connKey, e.path, true)], ["Find in folder…", () => openSearch({ conn: connKey, path: e.path })]);
     items.push(["Rename", rename], [connKey === "local" ? "Move to Trash" : "Delete…", () => deleteItem(connKey, e)]);
     showCtx(ev, items);
   };
@@ -407,24 +498,37 @@ function ancestors(path: string): string[] {
   });
   return out;
 }
+const isUnder = (path: string, root: string) => {
+  if (root === "" || root === "/") return true;
+  const s = sepOf(root); return path === root || path.startsWith(root.endsWith(s) ? root : root + s);
+};
 async function reveal(conn: string, path: string) {
-  const key = conn !== "local" ? conn : homePath && path.startsWith(homePath) ? "home" : "computer";
+  const key = railFor(conn, path);
+  // If the user navigated that entry somewhere else, go back to a folder that holds the file.
+  let root = await railRoot(key).path();
+  if (!isUnder(path, root)) {
+    const d = await defaultRoot(key).path();
+    root = isUnder(path, d) ? d : parentOf(path);
+    if (root === d) rootOverride.delete(key); else rootOverride.set(key, root);
+    views.get(key)?.remove(); views.delete(key);
+  }
   showRail(key);
-  const root = await railRoot(key).path();
   for (const a of ancestors(path)) {
     if (a === path) break;
     if (root && (a.length <= root.length || !path.startsWith(root))) continue;
-    for (let i = 0; i < 40 && !ctrls.has(ckey(conn, a)); i++) await new Promise(r => setTimeout(r, 50));
+    for (let i = 0; i < 40 && !ctrls.get(ckey(conn, a))?.row.isConnected; i++) await new Promise(r => setTimeout(r, 50));
     await ctrls.get(ckey(conn, a))?.expand();
   }
-  for (let i = 0; i < 40 && !ctrls.has(ckey(conn, path)); i++) await new Promise(r => setTimeout(r, 50));
+  for (let i = 0; i < 40 && !ctrls.get(ckey(conn, path))?.row.isConnected; i++) await new Promise(r => setTimeout(r, 50));
   const t = ctrls.get(ckey(conn, path));
   if (t) { select(t.row); t.row.scrollIntoView({ block: "center" }); }
 }
 
 // ======================= viewer & tabs =======================
 type Tab = { id: string; conn: string; name: string; path: string; info: Info; mode: "text" | "hex" | "grid"; dirty: boolean;
-  state?: EditorState; meta?: typeof ed.meta; grid?: grid.GridOpts; gridInfo?: string };
+  state?: EditorState; meta?: typeof ed.meta; grid?: grid.GridOpts; gridInfo?: string;
+  /** A blank page that has never been saved: no path yet, Save asks where to put it. */
+  untitled?: boolean };
 const tabs: Tab[] = [];
 let current: Tab | null = null;
 let cursor = { line: 1, col: 1 };
@@ -439,6 +543,8 @@ $("fif-btn").innerHTML = icon("search", 16, 1.8);
 $("refresh-btn").innerHTML = icon("refresh", 15, 1.8);
 $("pal-ic").innerHTML = icon("search", 17, 1.8);
 $("repl-close").innerHTML = icon("x", 14, 1.8);
+const beautifyBtn = $<HTMLButtonElement>("beautify");
+beautifyBtn.innerHTML = icon("wand", 18, 1.6);
 
 const editorCb = {
   onChange: () => setDirty(true),
@@ -451,7 +557,7 @@ function renderTabs() {
   const bar = $("tabs"); bar.hidden = !tabs.length; bar.textContent = "";
   for (const t of tabs) {
     const d = el("div", "tab" + (t === current ? " on" : ""));
-    d.title = `${t.conn === "local" ? "" : connLabel(t.conn) + ": "}${t.path}`;
+    d.title = t.untitled ? "Blank page (not saved yet)" : `${t.conn === "local" ? "" : connLabel(t.conn) + ": "}${t.path}`;
     if (t.conn !== "local") d.insertAdjacentHTML("beforeend", icon("server", 12, 1.8));
     const n = el("span", "tn"); n.textContent = t.name;
     const x = el("span", "tx", t.dirty ? '<span class="dirty-dot"></span>' : icon("x", 11, 2));
@@ -463,7 +569,10 @@ function renderTabs() {
     bar.append(d);
     if (t === current) queueMicrotask(() => d.scrollIntoView({ inline: "nearest", block: "nearest" }));
   }
+  const plus = el("button", "tab-new", icon("plus", 14, 1.8)); plus.title = `New blank page (${key("⌘T")})`;
+  plus.onclick = () => newBlank(); bar.append(plus);
 }
+$("tabs").ondblclick = ev => { if (ev.target === $("tabs")) newBlank(); };
 
 function renderCrumbs() {
   const box = $("crumbs"); box.textContent = "";
@@ -508,7 +617,9 @@ function updateStatusBar() {
 function showEmpty() {
   ed.destroy(); current = null; setDirty(false);
   content.innerHTML = `<div class="empty">${icon("file", 40, 1.2)}<div class="a">Select a file on the left</div><div class="b">or press ${key("⌘K")} to search</div></div>`;
-  for (const id of ["find-field", "seg", "info", "save"]) $(id).hidden = true;
+  const nb = el("button", "new-blank"); nb.textContent = `New blank page (${key("⌘T")})`; nb.onclick = () => newBlank();
+  content.querySelector(".empty")!.append(nb);
+  for (const id of ["find-field", "seg", "info", "save", "beautify"]) $(id).hidden = true;
   $("replace-bar").hidden = true; $("info-pop").hidden = true;
   renderCrumbs(); renderTabs(); updateStatusBar();
 }
@@ -542,8 +653,29 @@ async function openFile(connKey: string, path: string, name: string) {
   } catch (err) { content.textContent = ""; content.append(el("div", "err", String(err))); }
 }
 
+/** Opens an empty, unsaved page. Save asks where to put it; closing it asks to save or discard. */
+function newBlank() {
+  const used = new Set(tabs.filter(t => t.untitled).map(t => t.name));
+  let n = 1; while (used.has(n === 1 ? "Untitled" : `Untitled ${n}`)) n++;
+  const t: Tab = { id: "local", conn: "local", name: n === 1 ? "Untitled" : `Untitled ${n}`, path: "", untitled: true,
+    info: { size: 0, binary: false, encoding: "utf-8" }, mode: "text", dirty: false };
+  stash(); tabs.push(t); current = t; resetFind(); $("info-pop").hidden = true;
+  Object.assign(ed.meta, { encoding: "utf-8", readonly: false, syntax: "None", eol: isWin() ? "\r\n" : "\n" });
+  t.meta = { ...ed.meta };
+  saveBtn.disabled = true;
+  renderTabs(); render().then(() => ed.view?.focus());
+}
+
 async function closeTab(t: Tab, force = false) {
-  if (t.dirty && !force && (await ask("Unsaved changes", `Discard changes to “${t.name}”?`)) === null) return;
+  if (t.dirty && !force) {
+    const r = await ask("Unsaved changes", `Do you want to save the changes to “${t.name}”?`, { ok: t.untitled ? "Save…" : "Save", alt: "Don't Save" });
+    if (r === null) return;
+    if (r !== ALT) {
+      if (current !== t) await activate(t);
+      await (t.untitled ? saveAs() : save());
+      if (t.dirty) return;   // the save was cancelled or failed
+    }
+  }
   const i = tabs.indexOf(t); if (i < 0) return;
   tabs.splice(i, 1);
   if (current === t) {
@@ -559,7 +691,8 @@ async function render() {
   if (!current) return;
   const c = current;
   for (const id of ["seg", "info", "save"]) $(id).hidden = false;
-  $("find-field").hidden = c.mode !== "text";
+  $("find-field").hidden = beautifyBtn.hidden = c.mode !== "text";
+  infoBtn.hidden = segHex.hidden = !!c.untitled;
   segText.classList.toggle("on", c.mode === "text"); segHex.classList.toggle("on", c.mode === "hex"); segGrid.classList.toggle("on", c.mode === "grid");
   segText.disabled = c.info.size > TEXT_LIMIT;
   segGrid.hidden = c.info.binary || c.info.size > TEXT_LIMIT;
@@ -569,6 +702,7 @@ async function render() {
     ed.destroy(); $("replace-bar").hidden = true;
     let text: string;
     if (c.state) text = c.state.doc.toString();
+    else if (c.untitled) text = "";
     else {
       try { text = await invoke<string>("read_text", { id: c.id, path: c.path, encoding: ed.meta.encoding }); }
       catch (e) { content.textContent = ""; content.append(el("div", "err", String(e))); syncMenu(); updateStatusBar(); return; }
@@ -582,6 +716,10 @@ async function render() {
     if (c.state) {
       Object.assign(ed.meta, c.meta);
       content.textContent = ""; ed.mountState(content, c.state);
+    } else if (c.untitled) {
+      content.textContent = "";
+      ed.mount(content, "", editorCb);
+      await ed.setSyntax(ed.meta.syntax === "AUTO" ? "None" : ed.meta.syntax);
     } else {
       let text: string;
       try { text = await invoke<string>("read_text", { id: c.id, path: c.path, encoding: ed.meta.encoding }); }
@@ -598,7 +736,7 @@ async function render() {
 }
 
 function setMode(m: Tab["mode"]) {
-  if (!current || current.mode === m || (m !== "hex" && current.info.size > TEXT_LIMIT) || (m === "grid" && current.info.binary)) return;
+  if (!current || current.mode === m || (m !== "hex" && current.info.size > TEXT_LIMIT) || (m === "grid" && current.info.binary) || (m === "hex" && current.untitled)) return;
   stash(); current.mode = m; render().catch(e => (content.textContent = String(e)));
 }
 segText.onclick = () => setMode("text"); segHex.onclick = () => setMode("hex"); segGrid.onclick = () => setMode("grid");
@@ -617,6 +755,7 @@ function once(name: string, fn: () => unknown) {
 }
 
 async function save() {
+  if (current?.untitled) return saveAs();
   if (!current || !current.dirty) return;
   const text = tabText(current); if (text === null) return;
   try { await invoke("write_text", { id: current.id, path: current.path, content: text, encoding: ed.meta.encoding }); setDirty(false); }
@@ -627,30 +766,72 @@ saveBtn.onclick = save;
 async function saveAs() {
   if (!current || current.mode === "hex") return;
   const c = current;
-  let text = tabText(c);
+  let text = tabText(c) ?? (c.untitled ? "" : null);
   if (text === null) {   // opened in grid view and never edited: save the file's text as read
     try { text = (await invoke<string>("read_text", { id: c.id, path: c.path, encoding: ed.meta.encoding })).replace(/\r\n|\r|\n/g, ed.meta.eol); }
     catch (e) { await ask("Save As failed", String(e)); return; }
   }
-  let to: string | null;
-  if (c.conn === "local") {
+  let to: string | null, conn = c.conn;
+  const askRemote = async (rc: string, value: string, extra: { alt?: string } = {}) => {
+    const r = await ask(c.untitled ? "Save" : "Save As", `Path on ${connLabel(rc)}`, { input: true, value, ...extra });
+    if (r === ALT) return r;
+    const p = r?.trim() || null;
+    if (p && p !== c.path && (await invoke("file_stat", { id: await ensureConn(rc), path: p }).then(() => true, () => false))
+      && (await ask("Replace file?", `“${baseName(p)}” already exists. Replace it?`)) === null) return null;
+    return p;
+  };
+  if (c.untitled) {
+    // Put a blank page next to whatever the sidebar is showing; on a server, offer this computer instead.
+    const s = await currentScope().catch(() => ({ conn: "local", path: homePath }));
+    const name = /\.[^.\s]+$/.test(c.name) ? c.name : c.name + ed.extFor(ed.meta.syntax);
+    to = s.conn === "local" ? null : await askRemote(s.conn, joinPath(s.path || "/", name), { alt: "Save on this computer…" });
+    if (s.conn !== "local" && to !== ALT) conn = s.conn;
+    else { conn = "local"; to = await saveDialog({ title: "Save", defaultPath: joinPath(s.conn === "local" && s.path ? s.path : homePath, name) }); }
+  } else if (c.conn === "local") {
     to = await saveDialog({ title: "Save As", defaultPath: c.path });   // the native dialog asks before replacing
-  } else {
-    to = (await ask("Save As", `Path on ${connLabel(c.conn)}`, { input: true, value: c.path }))?.trim() || null;
-    if (to && to !== c.path && (await invoke("file_stat", { id: c.id, path: to }).then(() => true, () => false))
-      && (await ask("Replace file?", `“${baseName(to)}” already exists. Replace it?`)) === null) return;
-  }
+  } else to = await askRemote(c.conn, c.path);
   if (!to || current !== c) return;
-  try { await invoke("write_text", { id: c.id, path: to, content: text, encoding: ed.meta.encoding }); }
+  let id: string;
+  try { id = await ensureConn(conn); await invoke("write_text", { id, path: to, content: text, encoding: ed.meta.encoding }); }
   catch (e) { await ask("Save As failed", String(e)); return; }
-  const other = tabs.find(t => t !== c && t.conn === c.conn && t.path === to); if (other) await closeTab(other, true);
-  const oldName = c.name;
+  const other = tabs.find(t => t !== c && t.conn === conn && t.path === to); if (other) await closeTab(other, true);
+  const oldName = c.name, wasUntitled = c.untitled;
+  c.conn = conn; c.id = id; c.untitled = false;
   c.path = to; c.name = baseName(to); c.info = { ...c.info, size: text.length };
   setDirty(false); addRecent(c.conn, c.path, c.name);
-  if (c.mode === "text" && oldName.split(".").pop() !== c.name.split(".").pop()) { await ed.setSyntax("AUTO", c.name); syncMenu(); updateStatusBar(); }
-  renderTabs(); renderCrumbs();
+  if (c.mode === "text" && (wasUntitled ? ed.meta.syntax === "None" : oldName.split(".").pop() !== c.name.split(".").pop())) await ed.setSyntax("AUTO", c.name);
+  infoBtn.hidden = segHex.hidden = false;
+  syncMenu(); updateStatusBar(); renderTabs(); renderCrumbs();
   await refreshDir(c.conn, parentOf(to));
 }
+
+// ---- beautify ----
+/** Pretty-prints the selection, or the whole document when nothing is selected. One undo step. */
+async function runBeautify() {
+  if (!current || current.mode !== "text" || !ed.view) return;
+  if (ed.meta.readonly) { await ask("Beautify", "Editing is turned off for this file (Format ▸ Prevent Editing)."); return; }
+  const v = ed.view, sel = v.state.selection.main, whole = sel.empty;
+  const src = whole ? v.state.doc.toString() : v.state.sliceDoc(sel.from, sel.to);
+  if (!src.trim()) return;
+  const kind = beautify.detect(ed.meta.syntax, src);
+  if (!kind) {
+    await ask("Beautify", `There is no formatter for ${ed.meta.syntax === "None" ? "plain text" : ed.meta.syntax}.\nPick SQL, JSON, XML, HTML, CSS, JavaScript, TypeScript, YAML or Markdown in Format ▸ Syntax and try again.`);
+    return;
+  }
+  let out: string;
+  try { out = await beautify.format(src, kind, ed.prefs.tabWidth); }
+  catch (e) { await ask(`Couldn't beautify ${kind.label}`, String(e)); return; }
+  if (ed.view !== v) return;
+  out = out.replace(/\n+$/, "") + (whole && /\n$/.test(src) ? "\n" : "");
+  if (out !== src) {
+    const from = whole ? 0 : sel.from, to = whole ? v.state.doc.length : sel.to;
+    v.dispatch({ changes: { from, to, insert: out }, userEvent: "input.format", scrollIntoView: true,
+      selection: whole ? { anchor: Math.min(sel.head, out.length) } : { anchor: from, head: from + out.length } });
+  }
+  if (ed.meta.syntax === "None") { await ed.setSyntax(kind.label); syncMenu(); updateStatusBar(); }
+  v.focus();
+}
+beautifyBtn.onclick = () => runBeautify();
 
 // ---- hex ----
 function renderHex(c: NonNullable<typeof current>) {
@@ -718,7 +899,7 @@ function fmtMode(mode?: number | null) {
   return `${rwx}  (${(mode & 0o777).toString(8).padStart(3, "0")})`;
 }
 async function toggleInfo() {
-  if (!current) return;
+  if (!current || current.untitled) return;
   if (!pop.hidden) { pop.hidden = true; return; }
   const c = current;
   const st = await invoke<{ size: number; is_symlink: boolean; modified: number | null; created: number | null; mode: number | null }>("file_stat", { id: c.id, path: c.path }).catch(() => null);
@@ -849,7 +1030,7 @@ let palItems: PalItem[] = [], palIdx = 0, palFilesOnly = false, palScope: Scope 
 
 async function palScopeNow(): Promise<Scope> {
   if (!isVirtual(rail)) { const r = railRoot(rail); return { conn: r.conn, path: await r.path() }; }
-  return { conn: current?.conn ?? "local", path: current ? current.path.replace(/[\\/][^\\/]*$/, "") || "/" : homePath };
+  return { conn: current?.conn ?? "local", path: current && !current.untitled ? current.path.replace(/[\\/][^\\/]*$/, "") || "/" : homePath };
 }
 async function loadIndex(s: Scope) {
   const k = ckey(s.conn, s.path), have = index.get(k);
@@ -890,7 +1071,10 @@ function palRefresh() {
   if (!palFilesOnly) {
     if (q) palItems.push({ kind: "action", label: `Search “${q}” in contents`, shortcut: key("⇧⌘F"), run: () => { fifQ.value = q; openSearch(palScope ?? undefined); runSearch(); } });
     const acts: PalItem[] = [];
-    if (current) {
+    acts.push({ kind: "action", label: "New blank page", shortcut: key("⌘T"), run: () => newBlank() });
+    if (!isVirtual(rail)) acts.push({ kind: "action", label: "Go to folder…", shortcut: key("⇧⌘L"), run: () => focusPathBar() });
+    if (current?.mode === "text") acts.push({ kind: "action", label: "Beautify (format SQL, JSON, XML…)", shortcut: isMac ? "⌥⇧F" : "Shift+Alt+F", run: () => runBeautify() });
+    if (current && !current.untitled) {
       acts.push({ kind: "action", label: "Reveal in sidebar", run: () => reveal(current!.conn, current!.path) });
       acts.push({ kind: "action", label: current.mode === "hex" ? "Show as text" : "Show as hex", shortcut: key("⇧⌘H"), run: () => setMode(current!.mode === "hex" ? "text" : "hex") });
       if (!current.info.binary && current.info.size <= TEXT_LIMIT) acts.push({ kind: "action", label: current.mode === "grid" ? "Show as text" : "Show as table (CSV / fixed width)", run: () => setMode(current!.mode === "grid" ? "text" : "grid") });
@@ -950,9 +1134,12 @@ async function onMenu(id: string) {
     if (val === "save") once("save", save);
     else if (val === "saveas") once("saveas", saveAs);
     else if (val === "refresh") refreshView();
+    else if (val === "newblank") once("newblank", newBlank);
+    else if (val === "goto") focusPathBar();
     else { const s = await currentScope(); createItem(s.conn, s.path, val === "newfolder"); }
     return;
   }
+  if (id === "beautify") { once("beautify", runBeautify); return; }
   if (id === "explorer-menu") { await setExplorerMenu(!explorerMenuOn()); syncMenu(); return; }
   if (kind === "find") {
     if (val === "open") focusFind(); else if (val === "replace") showReplace();
@@ -989,7 +1176,10 @@ addEventListener("keydown", e => {
   if (e.ctrlKey && e.key === "Tab") { e.preventDefault(); cycleTab(e.shiftKey ? -1 : 1); return; }
   if (e.key === "F5") { e.preventDefault(); refreshView(); return; }
   if (e.key === "F2" && selectedRow && !(e.target instanceof HTMLInputElement)) { renameFns.get(selectedRow)?.(); return; }
+  if (e.altKey && e.shiftKey && !mod && e.code === "KeyF") { e.preventDefault(); once("beautify", runBeautify); return; }
   if (!mod) { if (e.key === "Escape") { if (!pop.hidden) pop.hidden = true; } return; }
+  if (k === "t" && !e.shiftKey) { e.preventDefault(); once("newblank", newBlank); return; }
+  if (k === "l" && e.shiftKey) { e.preventDefault(); focusPathBar(); return; }
   if (k === "s") { e.preventDefault(); e.shiftKey ? once("saveas", saveAs) : once("save", save); }
   else if (k === "k") { e.preventDefault(); pal.hidden ? openPalette(false) : closePalette(); }
   else if (k === "p") { e.preventDefault(); openPalette(true); }
@@ -1029,6 +1219,7 @@ form.onsubmit = async () => {
       live.delete(c.id); status.delete(c.id);
     }
     views.get(c.id)?.remove(); views.delete(c.id);    // the start folder may have changed
+    rootOverride.delete(c.id); rootShown.delete(c.id);
     renderRail(); showRail(c.id);
     return;
   }
@@ -1100,7 +1291,17 @@ async function setExplorerMenu(on: boolean) {
   catch (e) { await ask("Explorer menu", String(e)); }
 }
 
+// ======================= quitting with unsaved work =======================
+getCurrentWindow().onCloseRequested(async ev => {
+  const dirty = tabs.filter(t => t.dirty);
+  if (!dirty.length) return;
+  ev.preventDefault();
+  const what = dirty.length === 1 ? `“${dirty[0].name}” has unsaved changes.` : `${dirty.length} tabs have unsaved changes.`;
+  if ((await ask("Unsaved changes", `${what}\nClose FolderPad and discard them?`, { ok: "Discard and Close" })) !== null) getCurrentWindow().destroy();
+}).catch(() => {});
+
 // ======================= boot =======================
+beautifyBtn.title = `Beautify: format SQL, JSON, XML, HTML… (${isMac ? "⌥⇧F" : "Shift+Alt+F"})`; upBtn.title = "Parent folder";
 $("fif-btn").title = `Find in files (${key("⇧⌘F")})`; $("refresh-btn").title = `Refresh (${key("⌘R")})`; infoBtn.title = `File info (${key("⌘I")})`;
 document.querySelector("#find-field kbd")!.textContent = key("⌘F");
 (async () => {
