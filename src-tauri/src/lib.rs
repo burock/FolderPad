@@ -7,7 +7,7 @@ use serde::Serialize;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu};
+use tauri::menu::{AboutMetadata, CheckMenuItem, IsMenuItem, Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu};
 use tauri::{ipc::Response, AppHandle, Emitter, Manager, State, Wry};
 
 struct Connections {
@@ -243,6 +243,7 @@ fn build_menu(app: AppHandle, state: State<MenuChecks>, languages: Vec<String>) 
     let find_m = sub(&app, "Find", &[&find, &next, &prev, &repl, &goto])?;
 
     let menu = Menu::default(&app).map_err(|e| e.to_string())?;
+    replace_about(&app, &menu)?;
     // The stock "Close Window" (⌘W) would close the whole app; ⌘W should close the current tab.
     for k in menu.items().map_err(|e| e.to_string())? {
         if let MenuItemKind::Submenu(s) = k {
@@ -291,6 +292,37 @@ fn build_menu(app: AppHandle, state: State<MenuChecks>, languages: Vec<String>) 
     }
     app.set_menu(menu).map_err(|e| e.to_string())?;
     *state.0.lock().unwrap() = map;
+    Ok(())
+}
+
+/// Version shown in About: `<major>.<minor>.<commit count>` and the short commit hash, stamped by build.rs.
+pub const VERSION: &str = env!("FOLDERPAD_VERSION");
+pub const COMMIT: &str = env!("FOLDERPAD_COMMIT");
+const AUTHOR: &str = "Burak";
+
+/// Swaps the stock About item (FolderPad menu on macOS, Help on Windows/Linux) for one with the
+/// per-commit version and the author.
+fn replace_about(app: &AppHandle, menu: &Menu<Wry>) -> Result<(), String> {
+    let meta = || AboutMetadata {
+        name: Some("FolderPad".into()),
+        version: Some(VERSION.into()),
+        short_version: Some(COMMIT.into()),
+        authors: Some(vec![AUTHOR.into()]),
+        copyright: Some(format!("© 2026 {AUTHOR}")),
+        credits: Some(format!("Made by {AUTHOR}")),
+        icon: app.default_window_icon().cloned(),
+        ..Default::default()
+    };
+    for k in menu.items().map_err(|e| e.to_string())? {
+        let MenuItemKind::Submenu(s) = k else { continue };
+        for (i, it) in s.items().map_err(|e| e.to_string())?.into_iter().enumerate() {
+            let MenuItemKind::Predefined(p) = &it else { continue };
+            if !p.text().unwrap_or_default().starts_with("About") { continue; }
+            s.remove(&it).map_err(|e| e.to_string())?;
+            let about = PredefinedMenuItem::about(app, Some("About FolderPad"), Some(meta())).map_err(|e| e.to_string())?;
+            s.insert(&about, i).map_err(|e| e.to_string())?;
+        }
+    }
     Ok(())
 }
 
