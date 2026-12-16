@@ -3,6 +3,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
+use crate::netdrives;
+
 #[derive(Serialize, Clone)]
 pub struct Entry {
     pub name: String,
@@ -84,17 +86,37 @@ pub struct Local;
 impl Provider for Local {
     fn list(&self, path: &str) -> Result<Vec<Entry>, String> {
         let mut out = Vec::new();
-        // Empty path on Windows = "This PC": list the drives.
+        // Empty path on Windows = "This PC": the drives, mapped network drives included.
         if cfg!(windows) && path.is_empty() {
-            for l in b'A'..=b'Z' {
-                let root = format!("{}:\\", l as char);
-                if Path::new(&root).exists() {
-                    out.push(Entry { name: format!("{}:", l as char), path: root, is_dir: true, size: 0 });
-                }
+            for d in netdrives::drives() {
+                let letter = d.root.trim_end_matches('\\').to_string();
+                let name = match d.remote { Some(r) => format!("{letter} ({r})"), None => letter };
+                out.push(Entry { name, path: d.root, is_dir: true, size: 0 });
             }
             return Ok(out);
         }
-        for e in fs::read_dir(path).map_err(|e| e.to_string())?.flatten() {
+        // A bare \\server lists its shares.
+        if cfg!(windows) {
+            if let Some(server) = netdrives::unc_server(path) {
+                let server = server.to_string();
+                let shares = netdrives::shares(&server).or_else(|e| {
+                    if netdrives::reconnect(path) { netdrives::shares(&server) } else { Err(e) }
+                })?;
+                for (name, remote) in shares {
+                    out.push(Entry { name, path: remote, is_dir: true, size: 0 });
+                }
+                sort_entries(&mut out);
+                return Ok(out);
+            }
+        }
+        // A mapped drive that isn't connected, or a share that needs a sign-in: let Windows reconnect
+        // (asking for the password if it has to), then try once more.
+        let dir = match fs::read_dir(path) {
+            Err(e) if netdrives::is_network(path) && netdrives::reconnect(path) => fs::read_dir(path).map_err(|_| e),
+            r => r,
+        }
+        .map_err(|e| e.to_string())?;
+        for e in dir.flatten() {
             let md = match e.metadata() {
                 Ok(m) => m,
                 Err(_) => continue,
@@ -141,7 +163,13 @@ impl Provider for Local {
         if Path::new(to).exists() { return Err("An item with that name already exists".into()); }
         fs::rename(from, to).map_err(|e| e.to_string())
     }
-    fn delete(&self, path: &str, _is_dir: bool) -> Result<String, String> {
+    fn delete(&self, path: &str, is_dir: bool) -> Result<String, String> {
+        // Network locations have no Recycle Bin: Windows would delete for good without saying so.
+        // The app asks "Permanently delete?" for these (see `local_is_network`).
+        if netdrives::is_network(path) {
+            if is_dir { fs::remove_dir_all(path) } else { fs::remove_file(path) }.map_err(|e| e.to_string())?;
+            return Ok("Deleted".into());
+        }
         trash::delete(path).map_err(|e| e.to_string())?;
         Ok("Moved to Trash".into())
     }
@@ -149,7 +177,15 @@ impl Provider for Local {
         Path::new(path).exists()
     }
     fn stat(&self, path: &str) -> Result<Stat, String> {
-        let link = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+        // \\server itself isn't a folder Windows can stat, but FolderPad lists its shares.
+        if cfg!(windows) && netdrives::unc_server(path).is_some() {
+            return Ok(Stat { size: 0, is_dir: true, is_symlink: false, modified: None, created: None, mode: None });
+        }
+        let link = match fs::symlink_metadata(path) {
+            Err(e) if netdrives::is_network(path) && netdrives::reconnect(path) => fs::symlink_metadata(path).map_err(|_| e),
+            r => r,
+        }
+        .map_err(|e| e.to_string())?;
         let md = fs::metadata(path).unwrap_or_else(|_| link.clone());
         #[cfg(unix)]
         let mode = { use std::os::unix::fs::PermissionsExt; Some(md.permissions().mode()) };

@@ -1,3 +1,4 @@
+mod netdrives;
 mod provider;
 mod shell;
 
@@ -469,6 +470,12 @@ fn shell_integration(on: bool) -> Result<(), String> {
     if on { shell::register() } else { shell::unregister() }
 }
 
+/// True for a mapped network drive or a \\server\share path (Windows); they have no Recycle Bin.
+#[tauri::command(async)]
+fn local_is_network(path: String) -> bool {
+    netdrives::is_network(&path)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut map: HashMap<String, Arc<dyn Provider>> = HashMap::new();
@@ -490,7 +497,7 @@ pub fn run() {
         .manage(Connections { map: Mutex::new(map), next: Mutex::new(0) })
         .invoke_handler(tauri::generate_handler![
             connect_sftp, disconnect, home_dir, list_dir, file_info, read_chunk, read_text, write_text, build_menu, set_menu_checks, file_stat, file_hash, secret_set, secret_get, secret_delete, list_files, search_files, cancel_search, fs_create, fs_rename, fs_delete,
-            take_open_paths, shell_integration
+            take_open_paths, shell_integration, local_is_network
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
