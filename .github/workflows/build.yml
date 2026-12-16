@@ -3,9 +3,9 @@ name: Build
 # Runs on v* tags (builds every platform and attaches installers to a draft release)
 # and manually from the Actions tab (builds every platform, no release).
 # Every run uploads the installers as downloadable artifacts:
-#   FolderPad-macos-arm64 / FolderPad-macos-x64: .dmg
-#   FolderPad-linux: .deb, .rpm, .AppImage
-#   FolderPad-windows: .msi, setup .exe
+#   FolderPad-macos-arm64-<version> / FolderPad-macos-x64-<version>: .dmg
+#   FolderPad-linux-<version>: .deb, .rpm, .AppImage
+#   FolderPad-windows-<version>: .msi, setup .exe
 on:
   push:
     tags: ["v*"]
@@ -39,6 +39,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full history, for the commit count in the version
 
       - name: Linux dependencies
         if: startsWith(matrix.os, 'ubuntu')
@@ -61,6 +63,17 @@ jobs:
 
       - run: npm ci
 
+      - name: Stamp version (0.1.<commit count>)
+        shell: bash
+        run: |
+          base=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')")
+          count=$(git rev-list --count HEAD)
+          echo "FOLDERPAD_BUILD=$count" >> "$GITHUB_ENV"
+          echo "FOLDERPAD_COMMIT=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          echo "FOLDERPAD_VERSION=$base.$count" >> "$GITHUB_ENV"
+          npm pkg set version="$base.$count"
+          echo "Building FolderPad $base.$count (${GITHUB_SHA::7}) from ${GITHUB_REF_NAME}"
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -75,7 +88,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FolderPad-${{ matrix.name }}
+          name: FolderPad-${{ matrix.name }}-${{ env.FOLDERPAD_VERSION }}
           path: |
             src-tauri/target/**/release/bundle/dmg/*.dmg
             src-tauri/target/**/release/bundle/deb/*.deb
