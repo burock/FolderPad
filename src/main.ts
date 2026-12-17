@@ -59,9 +59,9 @@ let askRemember = false;
 /** What `ask` resolves to when its optional third button is pressed. */
 const ALT = "\u0000alt";
 /** Resolves to the input's value (or "ok"), ALT for the optional third button, or null for Cancel. */
-function ask(title: string, msg: string, opts: { secret?: boolean; input?: boolean; remember?: boolean; value?: string; ok?: string; alt?: string } = {}): Promise<string | null> {
+function ask(title: string, msg: string, opts: { secret?: boolean; input?: boolean; remember?: boolean; value?: string; ok?: string; alt?: string; cancel?: string } = {}): Promise<string | null> {
   $("ask-title").textContent = title; $("ask-msg").textContent = msg;
-  $("ask-ok").textContent = opts.ok ?? "OK";
+  $("ask-ok").textContent = opts.ok ?? "OK"; $("ask-cancel").textContent = opts.cancel ?? "Cancel";
   const alt = $("ask-alt"); alt.hidden = !opts.alt; alt.textContent = opts.alt ?? "";
   const inp = $<HTMLInputElement>("ask-input"); inp.hidden = !opts.input; inp.value = opts.value ?? ""; inp.type = opts.secret ? "password" : "text";
   const rem = $<HTMLInputElement>("ask-remember"); $("ask-remember-row").hidden = !opts.remember; rem.checked = !!opts.remember;
@@ -617,7 +617,11 @@ async function reveal(conn: string, path: string) {
 type Tab = { id: string; conn: string; name: string; path: string; info: Info; mode: "text" | "hex" | "grid" | "preview" | "split"; dirty: boolean;
   state?: EditorState; meta?: typeof ed.meta; grid?: grid.GridOpts; gridInfo?: string;
   /** A blank page that has never been saved: no path yet, Save asks where to put it. */
-  untitled?: boolean };
+  untitled?: boolean;
+  /** The file on disk as we last read, saved or acknowledged it (see "files changed by other programs"). */
+  disk?: Stamp;
+  /** Another program changed or removed the file and we haven't asked about it yet. */
+  ext?: "changed" | "deleted" };
 const tabs: Tab[] = [];
 let current: Tab | null = null;
 let cursor = { line: 1, col: 1 };
@@ -660,7 +664,9 @@ function renderTabs() {
   const bar = $("tabs"); bar.hidden = !tabs.length; bar.textContent = "";
   for (const t of tabs) {
     const d = el("div", "tab" + (t === current ? " on" : ""));
-    d.title = t.untitled ? "Blank page (not saved yet)" : `${t.conn === "local" ? "" : connLabel(t.conn) + ": "}${t.path}`;
+    d.title = t.untitled ? "Blank page (not saved yet)" : `${t.conn === "local" ? "" : connLabel(t.conn) + ": "}${t.path}`
+      + (t.ext === "changed" ? "\nChanged by another program" : t.ext === "deleted" ? "\nDeleted by another program" : "");
+    if (t.ext) d.classList.add("ext");
     if (t.conn !== "local") d.insertAdjacentHTML("beforeend", icon("server", 12, 1.8));
     const n = el("span", "tn"); n.textContent = t.name;
     const x = el("span", "tx", t.dirty ? '<span class="dirty-dot"></span>' : icon("x", 11, 2));
@@ -739,6 +745,7 @@ async function activate(t: Tab) {
   stash(); current = t; $("info-pop").hidden = true; resetFind();
   saveBtn.disabled = !t.dirty;
   renderTabs(); await render();
+  handlePending();
 }
 
 async function openFile(connKey: string, path: string, name: string) {
@@ -749,6 +756,7 @@ async function openFile(connKey: string, path: string, name: string) {
     const info = await invoke<Info>("file_info", { id, path });
     const t: Tab = { id, conn: connKey, name, path, info, mode: info.binary || info.size > TEXT_LIMIT ? "hex" : GRID_EXT.test(name) ? "grid" : md.MD_EXT.test(name) ? mdMode() : "text", dirty: false };
     addRecent(connKey, path, name);
+    if (t.mode === "hex") void stampTab(t);   // text views stamp when they read the file (render)
     stash(); tabs.push(t); current = t; resetFind(); $("info-pop").hidden = true;
     Object.assign(ed.meta, { encoding: info.encoding, readonly: false, syntax: "AUTO" });
     saveBtn.disabled = true;
@@ -806,7 +814,7 @@ async function render() {
     if (c.state) text = c.state.doc.toString();
     else if (c.untitled) text = "";
     else {
-      try { text = await invoke<string>("read_text", { id: c.id, path: c.path, encoding: ed.meta.encoding }); }
+      try { [text] = await Promise.all([invoke<string>("read_text", { id: c.id, path: c.path, encoding: ed.meta.encoding }), stampTab(c)]); }
       catch (e) { content.textContent = ""; content.append(el("div", "err", String(e))); syncMenu(); updateStatusBar(); return; }
       if (current !== c) return;
       ed.meta.eol = ed.detectEol(text);
@@ -829,7 +837,7 @@ async function render() {
       await ed.setSyntax(ed.meta.syntax === "AUTO" ? "None" : ed.meta.syntax);
     } else {
       let text: string;
-      try { text = await invoke<string>("read_text", { id: c.id, path: c.path, encoding: ed.meta.encoding }); }
+      try { [text] = await Promise.all([invoke<string>("read_text", { id: c.id, path: c.path, encoding: ed.meta.encoding }), stampTab(c)]); }
       catch (e) { ed.destroy(); content.textContent = ""; content.append(el("div", "err", String(e))); syncMenu(); updateStatusBar(); return; }
       if (current !== c) return;
       ed.meta.eol = ed.detectEol(text);
@@ -924,8 +932,15 @@ function once(name: string, fn: () => unknown) {
 async function save() {
   if (current?.untitled) return saveAs();
   if (!current || !current.dirty) return;
-  const text = tabText(current); if (text === null) return;
-  try { await invoke("write_text", { id: current.id, path: current.path, content: text, encoding: ed.meta.encoding }); setDirty(false); }
+  const c = current, text = tabText(c); if (text === null) return;
+  // Don't silently overwrite what another program wrote since we read the file.
+  if (extMode !== "off" && c.disk) {
+    const s = await diskStamp(c);
+    if (s && s !== "gone" && !sameStamp(s, c.disk)
+      && (await ask("File changed on disk", `“${c.name}” was changed by another program since you opened it.\nOverwrite it with your version?`, { ok: "Overwrite" })) === null) return;
+    if (current !== c) return;
+  }
+  try { await invoke("write_text", { id: c.id, path: c.path, content: text, encoding: ed.meta.encoding }); setDirty(false); await stampTab(c); }
   catch (e) { await ask("Save failed", String(e)); }
 }
 saveBtn.onclick = save;
@@ -965,12 +980,124 @@ async function saveAs() {
   const oldName = c.name, wasUntitled = c.untitled;
   c.conn = conn; c.id = id; c.untitled = false;
   c.path = to; c.name = baseName(to); c.info = { ...c.info, size: text.length };
-  setDirty(false); addRecent(c.conn, c.path, c.name);
+  setDirty(false); addRecent(c.conn, c.path, c.name); await stampTab(c);
   if (isEditMode(c.mode) && (wasUntitled ? ed.meta.syntax === "None" : oldName.split(".").pop() !== c.name.split(".").pop())) await ed.setSyntax("AUTO", c.name);
   infoBtn.hidden = segHex.hidden = false; syncSeg();
   syncMenu(); updateStatusBar(); renderTabs(); renderCrumbs();
   await refreshDir(c.conn, parentOf(to));
 }
+
+// ======================= files changed by other programs =======================
+// Each open file remembers its size and modified time as we last read or saved it. Local files are
+// checked every 2 s, files on servers every 15 s, and all of them when FolderPad comes to the front.
+// A change shows on the tab and is asked about when the tab is in front and the window has focus.
+type Stamp = { size: number; mtime: number | null };
+type ExtMode = "ask" | "auto" | "off";
+let extMode: ExtMode = (["ask", "auto", "off"] as const).find(m => m === localStorage.getItem("extChange")) ?? "ask";
+function setExtMode(m: ExtMode) {
+  if (!["ask", "auto", "off"].includes(m)) return;
+  extMode = m; localStorage.setItem("extChange", m);
+  if (m === "off") { for (const t of tabs) t.ext = undefined; renderTabs(); }
+  else { for (const t of tabs) void stampTab(t); }   // start from what is on disk now
+}
+const sameStamp = (a: Stamp, b: Stamp) => a.size === b.size && a.mtime === b.mtime;
+const MISSING = /no such file|not found|cannot find|os error [23]\b/i;
+/** The file's stamp, "gone" if it no longer exists, or null if we can't tell right now (server offline…). */
+async function diskStamp(t: Tab): Promise<Stamp | "gone" | null> {
+  try {
+    const st = await invoke<{ size: number; is_dir: boolean; modified: number | null; modified_ms?: number | null }>("file_stat", { id: t.id, path: t.path });
+    return st.is_dir ? "gone" : { size: st.size, mtime: st.modified_ms ?? st.modified };
+  } catch (e) { return MISSING.test(String(e)) ? "gone" : null; }
+}
+async function stampTab(t: Tab) {
+  if (t.untitled) return;
+  const s = await diskStamp(t);
+  if (s && s !== "gone") { t.disk = s; t.ext = undefined; }
+}
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+let checking = false;
+async function checkTabs(remoteToo: boolean) {
+  if (extMode === "off" || checking) return;
+  checking = true;
+  let marked = false;
+  try {
+    for (const t of [...tabs]) {
+      if (t.untitled || !t.disk || t.ext) continue;
+      if (t.conn !== "local" && (!remoteToo || live.get(t.conn) !== t.id)) continue;   // never reconnect just to look
+      let s = await diskStamp(t);
+      // Many programs save by writing a temporary file and renaming it over the old one: look twice.
+      if (s === "gone") { await sleep(700); s = await diskStamp(t); }
+      if (s === null || !tabs.includes(t) || !t.disk) continue;
+      if (s === "gone") { t.ext = "deleted"; marked = true; }
+      else if (!sameStamp(s, t.disk)) { t.ext = "changed"; marked = true; }
+    }
+  } finally { checking = false; }
+  if (marked) renderTabs();
+  handlePending();
+}
+let handling = false;
+/** Asks about the front tab's file if another program changed it, once nothing else needs the user. */
+async function handlePending() {
+  const t = current;
+  if (handling || extMode === "off" || !t?.ext || !document.hasFocus() || document.querySelector("dialog[open]")) return;
+  handling = true;
+  try { await resolveExternal(t); }
+  catch (e) { console.error(e); }
+  finally { handling = false; }
+  renderTabs();
+}
+/** Marks a tab unsaved, so Save writes the version on screen. Tabs that can't be saved (hex) stay as they are. */
+function keepMine(t: Tab) {
+  if (t.dirty || tabText(t) === null) return;
+  if (t === current) setDirty(true); else { t.dirty = true; renderTabs(); }
+}
+async function resolveExternal(t: Tab) {
+  const s = await diskStamp(t);   // look again: it may be back, or changed back
+  if (s === null) return;          // can't tell now; keep the mark and try later
+  if (s !== "gone" && t.disk && sameStamp(s, t.disk)) { t.ext = undefined; return; }
+  t.ext = undefined;
+  if (s === "gone") {
+    t.disk = undefined;   // stop watching until it is saved again
+    const r = await ask("File deleted", `“${t.name}” was deleted, moved or renamed by another program.\nKeep it open? Saving will create it again.`,
+      { ok: "Keep Open", cancel: "Close Tab" });
+    if (r === null) await closeTab(t); else keepMine(t);
+    return;
+  }
+  if (!t.dirty && extMode === "auto") { await reloadTab(t, s); return; }
+  const r = t.dirty
+    ? await ask("File changed on disk", `“${t.name}” was changed by another program, and you have unsaved changes here.\nReload it and lose your changes, or keep your version? If you keep yours, saving overwrites the other program's changes.`,
+        { ok: "Reload and Discard Mine", cancel: "Keep Mine" })
+    : await ask("File changed on disk", `“${t.name}” was changed by another program.\nReload it?`, { ok: "Reload", cancel: "Keep This Version" });
+  if (r !== null) await reloadTab(t, s);
+  else { t.disk = s; keepMine(t); }   // don't ask again about this version
+}
+/** Reads the file again. In the editor this is one undoable change, so ⌘Z brings the old text back. */
+async function reloadTab(t: Tab, s: Stamp) {
+  try {
+    const info = await invoke<Info>("file_info", { id: t.id, path: t.path });
+    t.info = info; t.disk = s; t.ext = undefined;
+    const textOk = !info.binary && info.size <= TEXT_LIMIT;
+    if (t === current && isEditMode(t.mode) && ed.view && textOk) {
+      const text = await invoke<string>("read_text", { id: t.id, path: t.path, encoding: ed.meta.encoding });
+      if (current !== t || !ed.view) return;
+      const v = ed.view, head = v.state.selection.main.head, top = v.scrollDOM.scrollTop;
+      ed.meta.eol = ed.detectEol(text);
+      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text }, userEvent: "reload",
+        selection: { anchor: Math.min(head, v.state.toText(text).length) } });
+      v.scrollDOM.scrollTop = top;
+      setDirty(false); syncMenu(); updateStatusBar();
+    } else {
+      t.state = undefined; t.dirty = false;
+      if (!textOk && t.mode !== "hex") t.mode = "hex";
+      if (t === current) { setDirty(false); await render(); }
+    }
+  } catch (e) { await ask("Reload failed", String(e)); }
+  renderTabs();
+}
+let remoteTick = 0;
+setInterval(() => { remoteTick = (remoteTick + 1) % 8; checkTabs(remoteTick === 0); }, 2000);
+addEventListener("focus", () => checkTabs(true));
+getCurrentWindow().onFocusChanged(e => { if (e.payload) checkTabs(true); }).catch(() => {});
 
 // ---- beautify ----
 /** Pretty-prints the selection, or the whole document when nothing is selected. One undo step. */
@@ -1298,6 +1425,7 @@ function syncMenu() {
   if (p.wrap) on.push("wrap"); if (ed.meta.readonly) on.push("readonly");
   if (explorerMenuOn()) on.push("explorer-menu");
   if (sidePinned) on.push("sidebar-pin");
+  on.push(`extchange:${extMode}`);
   invoke("set_menu_checks", { on });
 }
 async function onMenu(id: string) {
@@ -1314,6 +1442,7 @@ async function onMenu(id: string) {
     return;
   }
   if (id === "sidebar-pin") { setPinned(!sidePinned); return; }
+  if (kind === "extchange") { setExtMode(val as ExtMode); syncMenu(); return; }
   if (id === "beautify") { once("beautify", runBeautify); return; }
   if (id === "explorer-menu") { await setExplorerMenu(!explorerMenuOn()); syncMenu(); return; }
   if (kind === "find") {

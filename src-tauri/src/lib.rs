@@ -273,6 +273,12 @@ fn build_menu(app: AppHandle, state: State<MenuChecks>, languages: Vec<String>) 
                         Box::new(plain(&app, "file:sidebar", "Show/Hide Folders Pane", Some("CmdOrCtrl+B"))?),
                         Box::new(check(&app, m, "sidebar-pin", "Pin Folders Pane")?),
                         Box::new(sep()?),
+                        Box::new(sub(&app, "When a File Changes on Disk", &[
+                            &check(&app, m, "extchange:ask", "Ask to Reload")?,
+                            &check(&app, m, "extchange:auto", "Reload Automatically (if no unsaved changes)")?,
+                            &check(&app, m, "extchange:off", "Don't Check")?,
+                        ])?),
+                        Box::new(sep()?),
                         Box::new(plain(&app, "tab:close", "Close Tab", Some("CmdOrCtrl+W"))?),
                         Box::new(plain(&app, "tab:next", "Next Tab", Some("Shift+CmdOrCtrl+]"))?),
                         Box::new(plain(&app, "tab:prev", "Previous Tab", Some("Shift+CmdOrCtrl+["))?),

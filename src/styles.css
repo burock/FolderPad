@@ -273,3 +273,5 @@ body.autohide.peek #sidebar { transform:none; visibility:visible; transition:tra
 .md-body th { background:var(--side); font-weight:600; }
 .md-body img { max-width:100%; }
 .md-body img.md-broken { display:inline-block; min-width:16px; min-height:16px; outline:1px dashed var(--t3); }
+/* the file was changed or deleted by another program */
+.tab.ext .tn { font-style:italic; color:var(--warn, #c77c00); }

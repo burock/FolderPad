@@ -19,12 +19,17 @@ pub struct Stat {
     pub is_dir: bool,
     pub is_symlink: bool,
     pub modified: Option<u64>, // unix seconds
+    /// Same as `modified` in milliseconds where the system keeps that, to spot quick successive writes.
+    pub modified_ms: Option<u64>,
     pub created: Option<u64>,
     pub mode: Option<u32>,
 }
 
-fn secs(t: std::io::Result<std::time::SystemTime>) -> Option<u64> {
-    t.ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs())
+fn secs(t: &std::io::Result<std::time::SystemTime>) -> Option<u64> {
+    t.as_ref().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs())
+}
+fn millis(t: &std::io::Result<std::time::SystemTime>) -> Option<u64> {
+    t.as_ref().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_millis() as u64)
 }
 
 #[derive(Serialize)]
@@ -179,7 +184,7 @@ impl Provider for Local {
     fn stat(&self, path: &str) -> Result<Stat, String> {
         // \\server itself isn't a folder Windows can stat, but FolderPad lists its shares.
         if cfg!(windows) && netdrives::unc_server(path).is_some() {
-            return Ok(Stat { size: 0, is_dir: true, is_symlink: false, modified: None, created: None, mode: None });
+            return Ok(Stat { size: 0, is_dir: true, is_symlink: false, modified: None, modified_ms: None, created: None, mode: None });
         }
         let link = match fs::symlink_metadata(path) {
             Err(e) if netdrives::is_network(path) && netdrives::reconnect(path) => fs::symlink_metadata(path).map_err(|_| e),
@@ -192,7 +197,7 @@ impl Provider for Local {
         #[cfg(not(unix))]
         let mode = None;
         Ok(Stat { size: md.len(), is_dir: md.is_dir(), is_symlink: link.file_type().is_symlink(),
-            modified: secs(md.modified()), created: secs(md.created()), mode })
+            modified: secs(&md.modified()), modified_ms: millis(&md.modified()), created: secs(&md.created()), mode })
     }
     fn home(&self) -> Result<String, String> {
         std::env::var("HOME")
@@ -308,7 +313,7 @@ impl Provider for Sftp {
         let link = self.sftp.lstat(Path::new(path)).ok();
         Ok(Stat { size: st.size.unwrap_or(0), is_dir: st.is_dir(),
             is_symlink: link.map(|l| l.file_type().is_symlink()).unwrap_or(false),
-            modified: st.mtime, created: None, mode: st.perm })
+            modified: st.mtime, modified_ms: st.mtime.map(|s| s * 1000), created: None, mode: st.perm })
     }
     fn home(&self) -> Result<String, String> {
         self.sftp
