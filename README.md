@@ -23,6 +23,10 @@ A small, native-feeling file browser and editor for **local folders and SFTP ser
 
 Installers for macOS, Windows and Linux (`.dmg`, `.msi`/`.exe`, `.deb`/`.rpm`/AppImage) are attached to each [release](../../releases) when one is published.
 
+Copies installed from a release can update themselves: **FolderPad ▸ Check for Updates…** on macOS, **Help ▸ Check for Updates…** on Windows and Linux. A quiet check also runs once a day (turn it off with *Check for Updates Automatically* in the same menu). On Linux, use the AppImage for in-app updates. Copies built from source can't update themselves.
+
+To publish a release, push a tag such as `v0.1.120`: the Build workflow builds every platform and publishes the release when all of them succeed. In-app updates need the updater signing key in the repository secrets; see the top of `.github/workflows/build.yml`.
+
 ## Build from source
 
 Prerequisites: [Node.js](https://nodejs.org) 20+, [Rust](https://rustup.rs), and the [Tauri system dependencies](https://tauri.app/start/prerequisites/).

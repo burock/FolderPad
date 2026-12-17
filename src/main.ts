@@ -6,6 +6,7 @@ import { icon } from "./icons";
 import * as grid from "./grid";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getVersion } from "@tauri-apps/api/app";
 import * as beautify from "./beautify";
 import * as md from "./markdown";
 import "./styles.css";
@@ -59,9 +60,9 @@ let askRemember = false;
 /** What `ask` resolves to when its optional third button is pressed. */
 const ALT = "\u0000alt";
 /** Resolves to the input's value (or "ok"), ALT for the optional third button, or null for Cancel. */
-function ask(title: string, msg: string, opts: { secret?: boolean; input?: boolean; remember?: boolean; value?: string; ok?: string; alt?: string; cancel?: string } = {}): Promise<string | null> {
+function ask(title: string, msg: string, opts: { secret?: boolean; input?: boolean; remember?: boolean; value?: string; ok?: string; alt?: string; cancel?: string; noCancel?: boolean } = {}): Promise<string | null> {
   $("ask-title").textContent = title; $("ask-msg").textContent = msg;
-  $("ask-ok").textContent = opts.ok ?? "OK"; $("ask-cancel").textContent = opts.cancel ?? "Cancel";
+  $("ask-ok").textContent = opts.ok ?? "OK"; $("ask-cancel").textContent = opts.cancel ?? "Cancel"; $("ask-cancel").hidden = !!opts.noCancel;
   const alt = $("ask-alt"); alt.hidden = !opts.alt; alt.textContent = opts.alt ?? "";
   const inp = $<HTMLInputElement>("ask-input"); inp.hidden = !opts.input; inp.value = opts.value ?? ""; inp.type = opts.secret ? "password" : "text";
   const rem = $<HTMLInputElement>("ask-remember"); $("ask-remember-row").hidden = !opts.remember; rem.checked = !!opts.remember;
@@ -1426,6 +1427,7 @@ function syncMenu() {
   if (explorerMenuOn()) on.push("explorer-menu");
   if (sidePinned) on.push("sidebar-pin");
   on.push(`extchange:${extMode}`);
+  if (updateAuto) on.push("update:auto");
   invoke("set_menu_checks", { on });
 }
 async function onMenu(id: string) {
@@ -1442,6 +1444,11 @@ async function onMenu(id: string) {
     return;
   }
   if (id === "sidebar-pin") { setPinned(!sidePinned); return; }
+  if (kind === "update") {
+    if (val === "check") once("update", () => checkForUpdates(false));
+    else { updateAuto = !updateAuto; localStorage.setItem("updateAuto", updateAuto ? "on" : "off"); syncMenu(); }
+    return;
+  }
   if (kind === "extchange") { setExtMode(val as ExtMode); syncMenu(); return; }
   if (id === "beautify") { once("beautify", runBeautify); return; }
   if (id === "explorer-menu") { await setExplorerMenu(!explorerMenuOn()); syncMenu(); return; }
@@ -1598,6 +1605,70 @@ async function setExplorerMenu(on: boolean) {
   catch (e) { await ask("Explorer menu", String(e)); }
 }
 
+// ======================= updates =======================
+// Help/FolderPad ▸ Check for Updates… asks GitHub (the latest release's latest.json) through the
+// updater plugin. With "Check for Updates Automatically" on, a quiet check runs at most once a day
+// and only speaks up when there is a new version the user hasn't skipped.
+type UpdateInfo = { version: string; current: string; notes: string | null };
+let updateAuto = localStorage.getItem("updateAuto") !== "off";
+const updDlg = $<HTMLDialogElement>("update-dialog");
+updDlg.addEventListener("cancel", e => e.preventDefault()); // no Esc while installing
+
+async function checkForUpdates(quiet: boolean) {
+  let u: UpdateInfo | null;
+  try { u = await invoke<UpdateInfo | null>("update_check"); }
+  catch (e) {
+    if (quiet) return;
+    const s = String(e);
+    await ask("Check for Updates", s === "NOT_CONFIGURED"
+      ? "This copy of FolderPad can't update itself. Copies installed from the GitHub Releases page can."
+      : `Couldn't check for updates.\n${s}`, { noCancel: true });
+    return;
+  }
+  localStorage.setItem("updateChecked", String(Date.now()));
+  if (!u) {
+    if (!quiet) await ask("You're up to date", `FolderPad ${await getVersion().catch(() => "")} is the newest version.`, { noCancel: true });
+    return;
+  }
+  if (quiet && localStorage.getItem("updateSkip") === u.version) return;
+  // The Build workflow's stock release text is for the web page, not for here.
+  let notes = (u.notes ?? "").replace("See the assets below to download and install.", "").trim();
+  if (notes.length > 500) notes = notes.slice(0, 500) + "…";
+  const r = await ask("Update available", `FolderPad ${u.version} is available. You have ${u.current}.${notes ? `\n\n${notes}` : ""}`,
+    { ok: "Install and Restart", cancel: "Later", alt: quiet ? "Skip This Version" : undefined });
+  if (r === ALT) { localStorage.setItem("updateSkip", u.version); return; }
+  if (r === null) return;
+  const dirty = tabs.filter(t => t.dirty);
+  if (dirty.length) {
+    const what = dirty.length === 1 ? `“${dirty[0].name}” has unsaved changes.` : `${dirty.length} tabs have unsaved changes.`;
+    if ((await ask("Unsaved changes", `${what}\nFolderPad restarts to finish the update. Discard them and update?`, { ok: "Discard and Update" })) === null) return;
+  }
+  await installUpdate(u.version);
+}
+
+async function installUpdate(version: string) {
+  const bar = $<HTMLProgressElement>("update-bar"), msg = $("update-msg");
+  msg.textContent = `Downloading FolderPad ${version}…`; bar.removeAttribute("value");
+  updDlg.showModal();
+  const off = await listen<[number, number | null]>("update-progress", e => {
+    const [got, total] = e.payload;
+    if (total) { bar.max = total; bar.value = got; msg.textContent = `Downloading FolderPad ${version}… ${Math.round(got / total * 100)}%`; }
+  });
+  try {
+    await invoke("update_install");
+    msg.textContent = "Restarting…"; bar.removeAttribute("value");
+    await invoke("restart_app");
+  } catch (e) {
+    updDlg.close();
+    await ask("Update failed", `FolderPad ${version} couldn't be installed.\n${e}`, { noCancel: true });
+  } finally { off(); }
+}
+
+function autoCheckForUpdates() {
+  const last = Number(localStorage.getItem("updateChecked") || 0);
+  if (updateAuto && Date.now() - last > 20 * 3600_000) checkForUpdates(true);
+}
+
 // ======================= quitting with unsaved work =======================
 getCurrentWindow().onCloseRequested(async ev => {
   const dirty = tabs.filter(t => t.dirty);
@@ -1618,5 +1689,6 @@ document.querySelector("#find-field kbd")!.textContent = key("⌘F");
   invoke("build_menu", { languages: ed.languageNames }).then(() => { ed.reconfigure(); syncMenu(); });
   if (explorerMenuOn()) invoke("shell_integration", { on: true }).catch(() => {});
   openPaths(await invoke<string[]>("take_open_paths"));
+  setTimeout(autoCheckForUpdates, 8000);
   document.documentElement.dataset.theme = ed.isDark() ? "dark" : "light";
 })();

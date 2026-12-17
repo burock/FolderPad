@@ -244,7 +244,7 @@ fn build_menu(app: AppHandle, state: State<MenuChecks>, languages: Vec<String>) 
     let find_m = sub(&app, "Find", &[&find, &next, &prev, &repl, &goto])?;
 
     let menu = Menu::default(&app).map_err(|e| e.to_string())?;
-    replace_about(&app, &menu)?;
+    replace_about(&app, &menu, m)?;
     // The stock "Close Window" (⌘W) would close the whole app; ⌘W should close the current tab.
     for k in menu.items().map_err(|e| e.to_string())? {
         if let MenuItemKind::Submenu(s) = k {
@@ -310,8 +310,8 @@ pub const COMMIT: &str = env!("FOLDERPAD_COMMIT");
 const AUTHOR: &str = "Burak";
 
 /// Swaps the stock About item (FolderPad menu on macOS, Help on Windows/Linux) for one with the
-/// per-commit version and the author.
-fn replace_about(app: &AppHandle, menu: &Menu<Wry>) -> Result<(), String> {
+/// per-commit version and the author, followed by the update items.
+fn replace_about(app: &AppHandle, menu: &Menu<Wry>, m: &mut HashMap<String, CheckMenuItem<Wry>>) -> Result<(), String> {
     let meta = || AboutMetadata {
         name: Some("FolderPad".into()),
         version: Some(VERSION.into()),
@@ -330,9 +330,59 @@ fn replace_about(app: &AppHandle, menu: &Menu<Wry>) -> Result<(), String> {
             s.remove(&it).map_err(|e| e.to_string())?;
             let about = PredefinedMenuItem::about(app, Some("About FolderPad"), Some(meta())).map_err(|e| e.to_string())?;
             s.insert(&about, i).map_err(|e| e.to_string())?;
+            let check_now = plain(app, "update:check", "Check for Updates…", None)?;
+            s.insert(&check_now, i + 1).map_err(|e| e.to_string())?;
+            s.insert(&check(app, m, "update:auto", "Check for Updates Automatically")?, i + 2).map_err(|e| e.to_string())?;
+            return Ok(());
         }
     }
     Ok(())
+}
+
+// ---------- updates ----------
+// Release builds made by the Build workflow with the updater key carry `plugins.updater` in their
+// config (pubkey + the GitHub latest.json URL) and register the updater plugin. Other builds
+// (local, or CI without the key) don't, and say so when asked to check.
+
+struct Updates {
+    enabled: bool,
+    pending: Mutex<Option<tauri_plugin_updater::Update>>,
+}
+
+#[derive(Serialize)]
+struct UpdateInfo {
+    version: String,
+    current: String,
+    notes: Option<String>,
+}
+
+/// Asks GitHub for the latest release. `None` when this is the newest version.
+#[tauri::command]
+async fn update_check(app: AppHandle, state: State<'_, Updates>) -> Result<Option<UpdateInfo>, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    if !state.enabled { return Err("NOT_CONFIGURED".into()); }
+    let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    let info = update.as_ref().map(|u| UpdateInfo { version: u.version.clone(), current: u.current_version.clone(), notes: u.body.clone() });
+    *state.pending.lock().unwrap() = update;
+    Ok(info)
+}
+
+/// Downloads and installs the update found by the last check, reporting progress as
+/// `update-progress` events of `[received, total]`. On Windows the installer takes over and the
+/// app exits; elsewhere the frontend calls `restart_app` afterwards.
+#[tauri::command]
+async fn update_install(app: AppHandle, state: State<'_, Updates>) -> Result<(), String> {
+    let update = state.pending.lock().unwrap().take().ok_or("No update to install. Check for updates again.")?;
+    let mut got: u64 = 0;
+    update.download_and_install(
+        |chunk, total| { got += chunk as u64; let _ = app.emit("update-progress", (got, total)); },
+        || {},
+    ).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn restart_app(app: AppHandle) {
+    app.restart();
 }
 
 /// The frontend owns the state; it tells us which check items are on.
@@ -509,7 +559,11 @@ pub fn run() {
     map.insert("local".into(), Arc::new(Local));
     let cwd = std::env::current_dir().unwrap_or_default();
     let initial = paths_from_args(std::env::args().skip(1), &cwd);
-    tauri::Builder::default()
+    let context = tauri::generate_context!();
+    let updates = context.config().plugins.0.get("updater").is_some_and(|v| !v.is_null());
+    let mut builder = tauri::Builder::default();
+    if updates { builder = builder.plugin(tauri_plugin_updater::Builder::new().build()); }
+    builder
         // A second launch (e.g. "Open with FolderPad" while we are running) hands its paths to this window.
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
             deliver_paths(app, paths_from_args(argv.into_iter().skip(1), std::path::Path::new(&cwd)));
@@ -518,6 +572,7 @@ pub fn run() {
         .manage(PendingOpen(Mutex::new(Some(initial))))
         .manage(SearchState(AtomicU32::new(0)))
         .manage(MenuChecks(Mutex::new(HashMap::new())))
+        .manage(Updates { enabled: updates, pending: Default::default() })
         .on_menu_event(|app, ev| {
             let _ = app.emit("menu", ev.id().0.clone());
         })
@@ -525,9 +580,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_url,
             connect_sftp, disconnect, home_dir, list_dir, file_info, read_chunk, read_text, write_text, build_menu, set_menu_checks, file_stat, file_hash, secret_set, secret_get, secret_delete, list_files, search_files, cancel_search, fs_create, fs_rename, fs_delete,
-            take_open_paths, shell_integration, local_is_network
+            take_open_paths, shell_integration, local_is_network, update_check, update_install, restart_app
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while running tauri application")
         .run(|_app, _event| {
             // macOS delivers Finder "Open With" and Dock drops as an event, not as arguments.
