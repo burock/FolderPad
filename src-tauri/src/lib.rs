@@ -307,7 +307,7 @@ fn build_menu(app: AppHandle, state: State<MenuChecks>, languages: Vec<String>) 
 /// Version shown in About: `<major>.<minor>.<commit count>` and the short commit hash, stamped by build.rs.
 pub const VERSION: &str = env!("FOLDERPAD_VERSION");
 pub const COMMIT: &str = env!("FOLDERPAD_COMMIT");
-const AUTHOR: &str = "Burak";
+const AUTHOR: &str = "burock";
 
 /// Swaps the stock About item (FolderPad menu on macOS, Help on Windows/Linux) for one with the
 /// per-commit version and the author, followed by the update items.
