@@ -28,3 +28,4 @@ dist-ssr
 
 # Built installers
 /installers/
+src-tauri/tauri.updater.conf.json
