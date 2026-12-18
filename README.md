@@ -21,7 +21,19 @@ A small, native-feeling file browser and editor for **local folders and SFTP ser
 
 ## Download
 
-Installers for macOS, Windows and Linux (`.dmg`, `.msi`/`.exe`, `.deb`/`.rpm`/AppImage) are attached to each [release](../../releases) when one is published.
+**Latest version:** these links always fetch the installers of the newest [release](../../releases/latest).
+
+| Platform | Download |
+|---|---|
+| macOS, Apple silicon (M1 and later) | [FolderPad-macos-arm64.dmg](../../releases/latest/download/FolderPad-macos-arm64.dmg) |
+| macOS, Intel | [FolderPad-macos-x64.dmg](../../releases/latest/download/FolderPad-macos-x64.dmg) |
+| Windows (installer) | [FolderPad-windows-x64-setup.exe](../../releases/latest/download/FolderPad-windows-x64-setup.exe) |
+| Windows (MSI, for managed installs) | [FolderPad-windows-x64.msi](../../releases/latest/download/FolderPad-windows-x64.msi) |
+| Linux, AppImage (any distribution, updates itself) | [FolderPad-linux-x86_64.AppImage](../../releases/latest/download/FolderPad-linux-x86_64.AppImage) |
+| Linux, Debian / Ubuntu | [FolderPad-linux-amd64.deb](../../releases/latest/download/FolderPad-linux-amd64.deb) |
+| Linux, Fedora / RHEL | [FolderPad-linux-x86_64.rpm](../../releases/latest/download/FolderPad-linux-x86_64.rpm) |
+
+Older versions are on the [releases](../../releases) page. Builds made between releases (from any branch) are on the [Build workflow](../../actions/workflows/build.yml) runs, under *Artifacts* at the bottom of a run (needs a GitHub sign-in).
 
 Copies installed from a release can update themselves: **FolderPad ▸ Check for Updates…** on macOS, **Help ▸ Check for Updates…** on Windows and Linux. A quiet check also runs once a day (turn it off with *Check for Updates Automatically* in the same menu). On Linux, use the AppImage for in-app updates. Copies built from source can't update themselves.
 

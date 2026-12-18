@@ -225,5 +225,31 @@ jobs:
         run: |
           id=$(gh api "repos/$REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\" and .draft) | .id" | head -1)
           if [ -z "$id" ]; then echo "::warning::No draft release for $TAG"; exit 0; fi
+
+          # Also attach each installer under a name without the version, so the README's
+          # Download links (releases/latest/download/<name>) always fetch the newest build.
+          stable_name() {
+            case "$1" in
+              *_aarch64.dmg)    echo FolderPad-macos-arm64.dmg ;;
+              *_x64.dmg)        echo FolderPad-macos-x64.dmg ;;
+              *_x64-setup.exe)  echo FolderPad-windows-x64-setup.exe ;;
+              *_x64_en-US.msi)  echo FolderPad-windows-x64.msi ;;
+              *_amd64.AppImage) echo FolderPad-linux-x86_64.AppImage ;;
+              *_amd64.deb)      echo FolderPad-linux-amd64.deb ;;
+              *.x86_64.rpm)     echo FolderPad-linux-x86_64.rpm ;;
+            esac
+          }
+          gh api "repos/$REPO/releases/$id/assets?per_page=100" --jq '.[] | "\(.id) \(.name)"' > assets.txt
+          while read -r aid name; do
+            stable=$(stable_name "$name")
+            [ -z "$stable" ] && continue
+            if grep -q " $stable\$" assets.txt; then continue; fi
+            echo "$name -> $stable"
+            gh api -H "Accept: application/octet-stream" "repos/$REPO/releases/assets/$aid" > "$RUNNER_TEMP/asset"
+            gh api -X POST -H "Content-Type: application/octet-stream" \
+              "https://uploads.github.com/repos/$REPO/releases/$id/assets?name=$stable" \
+              --input "$RUNNER_TEMP/asset" --jq '.browser_download_url'
+          done < assets.txt
+
           gh api -X PATCH "repos/$REPO/releases/$id" -F draft=false -f make_latest=true --jq '.html_url'
 
