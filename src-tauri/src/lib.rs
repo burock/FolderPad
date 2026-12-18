@@ -326,7 +326,8 @@ fn replace_about(app: &AppHandle, menu: &Menu<Wry>, m: &mut HashMap<String, Chec
         let MenuItemKind::Submenu(s) = k else { continue };
         for (i, it) in s.items().map_err(|e| e.to_string())?.into_iter().enumerate() {
             let MenuItemKind::Predefined(p) = &it else { continue };
-            if !p.text().unwrap_or_default().starts_with("About") { continue; }
+            // Windows labels carry the "&" mnemonic marker ("&About"), so strip it before matching.
+            if !p.text().unwrap_or_default().replace('&', "").starts_with("About") { continue; }
             s.remove(&it).map_err(|e| e.to_string())?;
             let about = PredefinedMenuItem::about(app, Some("About FolderPad"), Some(meta())).map_err(|e| e.to_string())?;
             s.insert(&about, i).map_err(|e| e.to_string())?;
