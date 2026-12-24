@@ -1,4 +1,5 @@
 :root {
+  --mono:"SF Mono", ui-monospace, Menlo, Consolas, monospace; --doc-size:12.5px;   /* set from the font settings (src/editor.ts) */
   color-scheme: light;
   --win:#fff; --side:#f3f3f5; --rail:#ebebed; --t1:#1d1d1f; --t2:#6e6e73; --t3:#8e8e93; --sep:rgba(0,0,0,.08);
   --accent:#007aff; --ok:#34c759; --hover:rgba(0,0,0,.05); --rail-on:rgba(0,0,0,.07); --rail-icon:#8e8e93;
@@ -82,8 +83,8 @@ button { font:inherit; color:inherit; background:none; border:0; cursor:default;
 .fhead .chev { color:var(--t3); } .fhead .chev svg { width:10px; height:10px; stroke-width:3; } .fhead .chev.open { transform:rotate(90deg); }
 .hit { height:24px; display:flex; align-items:center; gap:6px; padding-left:22px; border-radius:5px; overflow:hidden; }
 .hit:hover { background:var(--hover); }
-.hit .ln { width:18px; text-align:right; flex:none; font:11px "SF Mono", ui-monospace, Menlo, monospace; color:#aeaeb2; }
-.hit .tx { font:11.5px "SF Mono", ui-monospace, Menlo, monospace; white-space:pre; overflow:hidden; text-overflow:ellipsis; }
+.hit .ln { width:18px; text-align:right; flex:none; font:11px var(--mono); color:#aeaeb2; }
+.hit .tx { font:11.5px var(--mono); white-space:pre; overflow:hidden; text-overflow:ellipsis; }
 .hit mark { background:rgba(255,204,0,.45); color:inherit; border-radius:2px; }
 .hit.sel { background:var(--accent); color:#fff; } .hit.sel .ln { color:rgba(255,255,255,.7); } .hit.sel mark { background:rgba(255,255,255,.28); }
 
@@ -118,10 +119,10 @@ button { font:inherit; color:inherit; background:none; border:0; cursor:default;
 #status .dot6 { display:inline-block; width:6px; height:6px; border-radius:50%; background:var(--ok); margin-right:6px; }
 
 /* hex */
-#hex { height:100%; overflow:auto; font:12px/18px "SF Mono", ui-monospace, Menlo, monospace; }
-#hex .hrow { position:absolute; left:0; right:0; padding:0 20px; white-space:pre; height:18px; }
+#hex { height:100%; overflow:auto; font:var(--doc-size)/var(--row-h) var(--mono); }
+#hex .hrow { position:absolute; left:0; right:0; padding:0 20px; white-space:pre; height:var(--row-h); }
 #hex .off, #hex .asc { color:var(--t3); }
-#hex { outline:0; }
+#hex { outline:0; font-variant-ligatures:none; }   /* one glyph per byte */
 #hex b { font-weight:inherit; border-radius:2px; }
 #hex.unlocked .asc { color:var(--t2); }
 #hex.unlocked b { cursor:text; }
@@ -217,15 +218,15 @@ body.resizing, body.resizing * { cursor:col-resize !important; }
 .grid-bar label.check { display:flex; align-items:center; gap:4px; color:var(--t2); }
 .grid-meta { color:var(--t3); font-size:11px; }
 .fw-ruler { flex:none; max-height:150px; overflow:auto; border-bottom:1px solid var(--sep); background:var(--side); cursor:text; }
-.fw-inner { position:relative; display:inline-block; min-width:100%; padding:4px 12px 6px; font:12px/17px "SF Mono", ui-monospace, Menlo, Consolas, monospace; }
+.fw-inner { position:relative; display:inline-block; min-width:100%; padding:4px 12px 6px; font:var(--doc-size)/1.42 var(--mono); }
 .fw-ruler pre { margin:0; font:inherit; white-space:pre; }
 .fw-scale { color:var(--t3); }
 .fw-mark { position:absolute; top:0; bottom:0; width:2px; margin-left:-1px; background:var(--accent); opacity:.8; pointer-events:none; }
-.grid-wrap { flex:1; min-height:0; overflow:auto; position:relative; }
+.grid-wrap { flex:1; min-height:0; overflow:auto; position:relative; font:var(--doc-size) var(--mono); }
 .grid-inner { position:relative; }
-.grid-row { position:absolute; left:0; height:24px; display:flex; border-bottom:1px solid var(--sep); }
+.grid-row { position:absolute; left:0; height:var(--row-h); display:flex; border-bottom:1px solid var(--sep); }
 .grid-head { position:sticky; top:0; z-index:2; background:var(--side); font-weight:600; }
-.gcell { flex:none; padding:0 8px; line-height:23px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border-right:1px solid var(--sep); -webkit-user-select:text; user-select:text; }
+.gcell { flex:none; padding:0 8px; line-height:calc(var(--row-h) - 1px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border-right:1px solid var(--sep); -webkit-user-select:text; user-select:text; }
 .gcell.num { text-align:right; font-variant-numeric:tabular-nums; }
 .gcell.gnum { position:sticky; left:0; z-index:1; background:var(--side); color:var(--t3); text-align:right; font-variant-numeric:tabular-nums; user-select:none; }
 .grid-head .gcell.gnum { z-index:3; }
@@ -278,7 +279,7 @@ body.autohide.peek #sidebar { transform:none; visibility:visible; transition:tra
 .md-body li > input[type=checkbox] { margin:0 .4em 0 -1.3em; vertical-align:middle; }
 .md-body ul:has(> li > input[type=checkbox]) { list-style:none; }
 .md-body a { color:var(--accent); text-decoration:none; cursor:pointer; } .md-body a:hover { text-decoration:underline; }
-.md-body code { font:12.5px "SF Mono", ui-monospace, Menlo, Consolas, monospace; background:var(--seg); padding:.15em .35em; border-radius:4px; }
+.md-body code { font:12.5px var(--mono); background:var(--seg); padding:.15em .35em; border-radius:4px; }
 .md-body pre { background:var(--side); border:1px solid var(--sep); border-radius:8px; padding:12px 14px; overflow:auto; line-height:1.45; }
 .md-body pre code { background:none; padding:0; border-radius:0; }
 .md-body blockquote { padding:0 1em; color:var(--t2); border-left:3px solid var(--sep); }
@@ -290,3 +291,13 @@ body.autohide.peek #sidebar { transform:none; visibility:visible; transition:tra
 .md-body img.md-broken { display:inline-block; min-width:16px; min-height:16px; outline:1px dashed var(--t3); }
 /* the file was changed or deleted by another program */
 .tab.ext .tn { font-style:italic; color:var(--warn, #c77c00); }
+
+/* font settings */
+#font-dialog { width:440px; }
+#font-dialog .fields { display:flex; gap:10px; }
+#font-dialog .fields label:first-child { flex:1; min-width:0; }
+#font-dialog .fields input { width:76px; }
+#font-dialog select { height:28px; padding:0 6px; border:0; border-radius:7px; outline:0; background:var(--field); color:var(--t1); font-size:13px; width:100%; }
+#font-dialog select:focus { box-shadow:0 0 0 3px rgba(0,122,255,.35); }
+#font-dialog select option { background:var(--pop-bg); color:var(--t1); }
+#font-sample { margin:4px 0 0; height:120px; padding:10px 12px; border:1px solid var(--sep); border-radius:8px; background:var(--win); font:var(--doc-size)/1.68 var(--mono); white-space:pre; overflow:hidden; }

@@ -79,6 +79,20 @@
         <div class="row"><button type="button" id="ask-alt" hidden></button><span class="grow"></span><button type="button" id="ask-cancel">Cancel</button><button id="ask-ok" value="ok" class="primary">OK</button></div>
       </form>
     </dialog>
+    <dialog id="font-dialog">
+      <form method="dialog" id="font-form">
+        <h3>Font</h3>
+        <div class="fields">
+          <label>Font for all files <select id="font-family"></select></label>
+          <label>Size <input id="font-size" type="number" min="8" max="40" step="0.5" required /></label>
+        </div>
+        <pre id="font-sample">SELECT id, name, total
+  FROM orders
+ WHERE total &gt;= 1000  -- 0O 1lI
+ ORDER BY id;</pre>
+        <div class="row"><button type="button" id="font-reset">Use Defaults</button><span class="grow"></span><button type="button" id="font-cancel">Cancel</button><button value="ok" class="primary">OK</button></div>
+      </form>
+    </dialog>
     <dialog id="conn-dialog">
       <form method="dialog" id="conn-form">
         <h3 id="conn-title">SFTP connection</h3>

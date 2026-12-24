@@ -1,4 +1,5 @@
 // Read-only table view for delimited (CSV/TSV/…) and fixed-width text.
+import { lineHeight, monoStack, prefs } from "./editor";
 
 export type GridOpts = {
   /** "auto" picks a delimiter, falling back to fixed width when columns line up on spaces. */
@@ -131,7 +132,6 @@ export function parse(text: string, opts: GridOpts): Parsed {
 
 const colName = (i: number) => { let s = ""; i++; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
 
-const ROW_H = 24;
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = "") => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
 
 /**
@@ -217,13 +217,16 @@ export function mountGrid(parent: HTMLElement, text: string, start: GridOpts,
   }
 
   // ---- virtualized table ----
+  let ROW_H = 24;
   let widths: number[] = [], body: string[][] = [], head: string[] = [], numCols: boolean[] = [];
   const canvas = document.createElement("canvas").getContext("2d")!;
   function drawTable() {
     const header = !!parsed.opts.header;
     head = header ? parsed.rows[0] ?? [] : [];
     body = header ? parsed.rows.slice(1) : parsed.rows;
-    canvas.font = getComputedStyle(document.documentElement).font || "13px system-ui";
+    ROW_H = Math.max(18, lineHeight(1.92)); wrap.style.setProperty("--row-h", ROW_H + "px");
+    canvas.font = `${prefs.fontSize}px ${monoStack()}`;
+    const chW = canvas.measureText("0").width;
     const sample = body.slice(0, 400);
     widths = []; numCols = [];
     for (let c = 0; c < parsed.cols; c++) {
@@ -232,7 +235,7 @@ export function mountGrid(parent: HTMLElement, text: string, start: GridOpts,
       widths[c] = Math.round(Math.min(360, Math.max(48, w + 22)));
       numCols[c] = filled > 0 && nums / filled > 0.8;
     }
-    const gutter = Math.max(40, String(body.length).length * 8 + 18);
+    const gutter = Math.max(40, String(body.length).length * chW + 18);
     const total = gutter + widths.reduce((a, b) => a + b, 0);
     wrap.textContent = "";
     const inner = el("div", "grid-inner"); inner.style.width = total + "px"; inner.style.height = (body.length + 1) * ROW_H + "px";
@@ -267,5 +270,12 @@ export function mountGrid(parent: HTMLElement, text: string, start: GridOpts,
   }
 
   update(opts);
-  return { root };
+  /** Lay out again after the font changed, with the same rows and columns in view. */
+  function refont() {
+    const row = wrap.scrollTop / ROW_H, x = wrap.scrollLeft / Math.max(1, wrap.scrollWidth);
+    if (parsed.opts.mode === "fixed") drawRuler(parsed.opts.breaks);
+    drawTable();
+    wrap.scrollTop = row * ROW_H; wrap.scrollLeft = x * wrap.scrollWidth;
+  }
+  return { root, refont };
 }

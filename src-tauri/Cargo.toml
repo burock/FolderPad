@@ -31,6 +31,8 @@ trash = "5.4.0"
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2.14.1"
+fontdb = "0.24.0"
+ttf-parser = "0.25"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
