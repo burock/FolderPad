@@ -12,12 +12,24 @@ export const DEFAULT_FONT = 12.5;
 
 // ---- persistent preferences ----
 export type Prefs = {
-  theme: "system" | "light" | "dark"; fontSize: number; tabWidth: number;
+  theme: "system" | "light" | "dark"; fontSize: number; /** Font family for file contents; "" is the default stack. */ fontFamily: string; tabWidth: number;
   invisibles: boolean; guides: boolean; pageGuide: boolean; rtl: boolean; wrap: boolean;
 };
-export const prefs: Prefs = { theme: "system", fontSize: DEFAULT_FONT, tabWidth: 4, invisibles: false, guides: false, pageGuide: false, rtl: false, wrap: false,
+export const prefs: Prefs = { theme: "system", fontSize: DEFAULT_FONT, fontFamily: "", tabWidth: 4, invisibles: false, guides: false, pageGuide: false, rtl: false, wrap: false,
   ...JSON.parse(localStorage.getItem("prefs") || "{}") };
 export const savePrefs = () => localStorage.setItem("prefs", JSON.stringify(prefs));
+
+const DEFAULT_MONO = '"SF Mono", ui-monospace, Menlo, Consolas, monospace';
+/** CSS font-family for file contents, in every view. Missing fonts fall back to the default ones. */
+export const monoStack = (family = prefs.fontFamily) => (family ? `"${family.replace(/["\\]/g, "")}", ` : "") + DEFAULT_MONO;
+/** Text row height that goes with a font size. */
+export const lineHeight = (ratio: number) => Math.round(prefs.fontSize * ratio);
+/** The stylesheet's --mono and --doc-size, which the grid, hex and search views use. */
+function applyFontVars() {
+  document.documentElement.style.setProperty("--mono", monoStack());
+  document.documentElement.style.setProperty("--doc-size", prefs.fontSize + "px");
+}
+applyFontVars();
 
 // ---- per-document state ----
 export const meta = { syntax: "None", eol: "\n", encoding: "utf-8", readonly: false };
@@ -33,7 +45,7 @@ function look() {
   return [
     EditorView.theme({
       "&": { height: "100%", fontSize: prefs.fontSize + "px", color: d ? "#e5e5ea" : "#1d1d1f", backgroundColor: "transparent" },
-      ".cm-scroller": { fontFamily: '"SF Mono", ui-monospace, Menlo, Consolas, monospace', lineHeight: "21px" },
+      ".cm-scroller": { fontFamily: monoStack(), lineHeight: lineHeight(1.68) + "px" },
       ".cm-content": { padding: "10px 0", caretColor: d ? "#fff" : "#1d1d1f" },
       ".cm-gutters": { backgroundColor: "transparent", border: "none", color: d ? "#545458" : "#c7c7cc" },
       ".cm-lineNumbers .cm-gutterElement": { minWidth: "34px", padding: "0 18px 0 0", textAlign: "right" },
@@ -69,6 +81,7 @@ export let view: EditorView | null = null;
 /** Push current prefs / meta into the live editor. */
 export function reconfigure() {
   document.documentElement.dataset.theme = isDark() ? "dark" : "light";
+  applyFontVars();
   if (!view) return;
   view.dispatch({ effects: [
     c.tab.reconfigure([EditorState.tabSize.of(prefs.tabWidth), indentUnit.of(" ".repeat(prefs.tabWidth))]),

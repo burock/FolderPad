@@ -1,3 +1,4 @@
+mod fonts;
 mod netdrives;
 mod provider;
 mod shell;
@@ -230,10 +231,11 @@ fn build_menu(app: AppHandle, state: State<MenuChecks>, languages: Vec<String>) 
     let syn_m = sub(&app, "Syntax", &refs(&syn))?;
     let reset = plain(&app, "syntax-reset", "Reset Syntax Analysis", Some("Alt+CmdOrCtrl+R"))?;
     let beautify = plain(&app, "beautify", "Beautify", Some("Shift+Alt+F"))?;
+    let choose_font = plain(&app, "font:choose", "Choose Font…", None)?;
     let bigger = plain(&app, "font:bigger", "Bigger", Some("CmdOrCtrl+="))?;
     let smaller = plain(&app, "font:smaller", "Smaller", Some("CmdOrCtrl+-"))?;
     let reset_font = plain(&app, "font:reset", "Default Size", Some("CmdOrCtrl+0"))?;
-    let font_m = sub(&app, "Font", &[&bigger, &smaller, &reset_font])?;
+    let font_m = sub(&app, "Font", &[&choose_font, &bigger, &smaller, &reset_font])?;
     let theme_m = sub(&app, "Theme", &refs(&themes))?;
     let tab_m = sub(&app, "Tab Width", &refs(&tabs))?;
     let dir_m = sub(&app, "Writing Direction", &refs(&dirs))?;
@@ -287,6 +289,8 @@ fn build_menu(app: AppHandle, state: State<MenuChecks>, languages: Vec<String>) 
                         ])?),
                         Box::new(sep()?),
                         Box::new(plain(&app, "tab:close", "Close Tab", Some("CmdOrCtrl+W"))?),
+                        Box::new(plain(&app, "tab:closeall", "Close All", Some("Shift+CmdOrCtrl+W"))?),
+                        Box::new(plain(&app, "tab:closeothers", "Close All But This", None)?),
                         Box::new(plain(&app, "tab:next", "Next Tab", Some("Shift+CmdOrCtrl+]"))?),
                         Box::new(plain(&app, "tab:prev", "Previous Tab", Some("Shift+CmdOrCtrl+["))?),
                     ];
@@ -392,6 +396,12 @@ async fn update_install(app: AppHandle, state: State<'_, Updates>) -> Result<(),
 #[tauri::command]
 fn restart_app(app: AppHandle) {
     app.restart();
+}
+
+/// Fixed-width fonts to offer in Format ▸ Font.
+#[tauri::command(async)]
+fn mono_fonts() -> Vec<String> {
+    fonts::monospaced()
 }
 
 /// The frontend owns the state; it tells us which check items are on.
@@ -604,7 +614,7 @@ pub fn run() {
         })
         .manage(Connections { map: Mutex::new(map), next: Mutex::new(0) })
         .invoke_handler(tauri::generate_handler![
-            open_url,
+            open_url, mono_fonts,
             connect_sftp, disconnect, home_dir, list_dir, file_info, read_chunk, read_text, write_text, write_patches, build_menu, set_menu_checks, file_stat, file_hash, secret_set, secret_get, secret_delete, list_files, search_files, cancel_search, fs_create, fs_rename, fs_delete,
             take_open_paths, shell_integration, default_app_register, default_app_status, default_app_settings, local_is_network, update_check, update_install, restart_app
         ])
