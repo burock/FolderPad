@@ -1,3 +1,4 @@
+mod default_app;
 mod netdrives;
 mod provider;
 mod shell;
@@ -286,6 +287,7 @@ fn build_menu(app: AppHandle, state: State<MenuChecks>, languages: Vec<String>) 
                     if cfg!(windows) {
                         items.push(Box::new(sep()?));
                         items.push(Box::new(check(&app, m, "explorer-menu", "Add “Open with FolderPad” to Explorer")?));
+                        items.push(Box::new(plain(&app, "default-app", "Make Default for Text Files…", None)?));
                     }
                     items.push(Box::new(sep()?));
                     for (i, it) in items.iter().enumerate() { let _ = s.insert(it.as_ref(), i); }
@@ -548,6 +550,23 @@ fn shell_integration(on: bool) -> Result<(), String> {
     if on { shell::register() } else { shell::unregister() }
 }
 
+/// Lists FolderPad among the apps Windows can use for text files. Elsewhere this does nothing.
+#[tauri::command(async)]
+fn default_app_register() -> Result<(), String> {
+    default_app::register()
+}
+
+#[tauri::command(async)]
+fn default_app_status() -> default_app::Status {
+    default_app::status()
+}
+
+/// Opens Windows Settings where the default app is picked. Not async: ShellExecute wants the main thread's COM setup.
+#[tauri::command]
+fn default_app_settings() -> Result<(), String> {
+    default_app::open_settings()
+}
+
 /// True for a mapped network drive or a \\server\share path (Windows); they have no Recycle Bin.
 #[tauri::command(async)]
 fn local_is_network(path: String) -> bool {
@@ -581,7 +600,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_url,
             connect_sftp, disconnect, home_dir, list_dir, file_info, read_chunk, read_text, write_text, build_menu, set_menu_checks, file_stat, file_hash, secret_set, secret_get, secret_delete, list_files, search_files, cancel_search, fs_create, fs_rename, fs_delete,
-            take_open_paths, shell_integration, local_is_network, update_check, update_install, restart_app
+            take_open_paths, shell_integration, default_app_register, default_app_status, default_app_settings, local_is_network, update_check, update_install, restart_app
         ])
         .build(context)
         .expect("error while running tauri application")
