@@ -40,7 +40,7 @@ export async function mountImage(parent: HTMLElement, src: Source, data: Uint8Ar
   }
   if (!alive()) { if (url) URL.revokeObjectURL(url); return null; }
 
-  const root = el("div", "view"), box = el("div", "view-scroll img-view"), pad = el("div", "img-pad");
+  const root = el("div", "file-view"), box = el("div", "view-scroll img-view"), pad = el("div", "img-pad");
   box.tabIndex = -1;
   const maxW = Math.max(...pics.map(p => p.w));
   let shown = 1;

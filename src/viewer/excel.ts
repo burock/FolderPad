@@ -10,7 +10,7 @@ export function mountExcel(parent: HTMLElement, src: Source, data: Uint8Array, _
   const shownSheets = book.sheets.map((s, i) => ({ ...s, i })).filter(s => !s.hidden);
   if (!shownSheets.length) throw new PreviewError("This workbook has no sheets to show.");
 
-  const root = el("div", "view"), box = el("div", "view-scroll xl-view"), inner = el("div", "xl-inner"), tabs = el("div", "xl-tabs");
+  const root = el("div", "file-view"), box = el("div", "view-scroll xl-view"), inner = el("div", "xl-inner"), tabs = el("div", "xl-tabs");
   box.tabIndex = -1;
   const cache = new Map<number, Sheet>();
   let sheet: Sheet, z = 1, lefts: number[] = [], frame = 0;

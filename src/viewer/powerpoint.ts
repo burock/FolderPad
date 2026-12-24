@@ -12,7 +12,7 @@ export async function mountPowerPoint(parent: HTMLElement, src: Source, data: Ui
   if (!alive()) { deck.destroy(); return null; }
   const count = deck.getSlideCount(), { cx, cy } = deck.processor.getSlideDimensions(), ratio = cy / cx;
 
-  const root = el("div", "view"), box = el("div", "view-scroll ppt-view"), list = el("div", "ppt-list");
+  const root = el("div", "file-view"), box = el("div", "view-scroll ppt-view"), list = el("div", "ppt-list");
   box.tabIndex = -1;
   let shown = 1, gone = false;
   const slides: HTMLElement[] = Array.from({ length: count }, (_, i) => {

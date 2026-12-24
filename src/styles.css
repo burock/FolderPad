@@ -303,7 +303,7 @@ body.autohide.peek #sidebar { transform:none; visibility:visible; transition:tra
 .tab.ext .tn { font-style:italic; color:var(--warn, #c77c00); }
 
 /* previews of images, PDF and Office files (src/viewer) */
-.view { height:100%; display:flex; flex-direction:column; }
+.file-view { height:100%; display:flex; flex-direction:column; }
 .view-bar { display:flex; align-items:center; gap:6px; padding:6px 14px 6px 20px; border-bottom:1px solid var(--sep); font-size:12px; flex:none; white-space:nowrap; overflow:hidden; }
 .view-bar button { min-width:26px; height:24px; padding:0 8px; border-radius:6px; background:var(--seg); font-size:12px; }
 .view-bar button:hover { background:var(--hover); }
@@ -338,6 +338,7 @@ body.autohide.peek #sidebar { transform:none; visibility:visible; transition:tra
 .xl-tabs { flex:none; display:flex; gap:2px; padding:4px 12px; border-top:1px solid var(--sep); overflow-x:auto; }
 .xl-tabs button { padding:3px 12px; border-radius:6px; font-size:12px; color:var(--t2); white-space:nowrap; flex:none; }
 .xl-tabs button:hover { background:var(--hover); } .xl-tabs button.on { background:var(--seg); color:var(--t1); font-weight:500; }
+
 /* font settings */
 #font-dialog { width:440px; }
 #font-dialog .fields { display:flex; gap:10px; }
