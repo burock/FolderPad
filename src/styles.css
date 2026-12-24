@@ -126,6 +126,19 @@ button { font:inherit; color:inherit; background:none; border:0; cursor:default;
 #hex { height:100%; overflow:auto; font:12px/18px "SF Mono", ui-monospace, Menlo, monospace; }
 #hex .hrow { position:absolute; left:0; right:0; padding:0 20px; white-space:pre; height:18px; }
 #hex .off, #hex .asc { color:var(--t3); }
+#hex { outline:0; }
+#hex b { font-weight:inherit; border-radius:2px; }
+#hex.unlocked .asc { color:var(--t2); }
+#hex.unlocked b { cursor:text; }
+#hex b.chg { color:#d9480f; background:rgba(255,149,0,.16); }
+:root[data-theme=dark] #hex b.chg { color:#ffb340; }
+#hex b.at { background:rgba(0,122,255,.22); box-shadow:0 0 0 1px var(--accent); }
+#hex:not(:focus) b.at { background:none; }
+#hex b.at2 { box-shadow:0 0 0 1px var(--t3); }
+#hex b u { text-decoration-thickness:2px; text-underline-offset:2px; text-decoration-color:var(--accent); }
+#hex-lock { display:flex; align-items:center; gap:5px; padding:4px 10px; border-radius:6px; background:var(--seg); font-size:12px; flex:none; }
+#hex-lock:hover { background:var(--hover); }
+#hex-lock.on { color:var(--accent); background:rgba(0,122,255,.12); }
 
 /* info popover */
 #info-pop { position:absolute; top:56px; right:14px; width:340px; background:var(--pop-bg); border-radius:10px; box-shadow:var(--pal-shadow); padding:12px 14px; z-index:20; max-height:70vh; overflow:auto; user-select:text; }
