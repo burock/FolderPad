@@ -1,7 +1,7 @@
-mod default_app;
 mod netdrives;
 mod provider;
 mod shell;
+mod default_app;
 
 use provider::{looks_binary, sniff_bom, Entry, FileInfo, Stat, Local, Provider, Sftp, SftpAuth};
 use std::collections::HashMap;
