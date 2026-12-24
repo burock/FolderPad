@@ -4,11 +4,12 @@ A small, native-feeling file browser and editor for **local folders and SFTP ser
 
 - **Sidebar rail**: Favorites, your home folder, the whole computer, and any number of SFTP connections
 - **Text files** open in a CodeMirror editor with syntax highlighting, find/replace, tabs, encodings and line-ending control (Format menu)
-- **Binary files** open in a virtualized hex view, so multi-GB files open instantly
+- **Binary files** open in a virtualized hex view, so multi-GB files open instantly. **Unlock** in the toolbar lets you edit: type hex digits, or press Tab (or click) to type in the text column. Bytes are replaced in place, never inserted or removed, and Save writes only the changed ones. ⌘Z / Ctrl+Z undoes; **Lock** makes it read-only again
 - **CSV / TSV / fixed-width files** open in a read-only **Grid** view: the delimiter (comma, semicolon, tab, pipe or any character) is detected, fixed-width columns are found from the space gaps and can be adjusted by clicking a ruler; numbers are right-aligned. Edit in the Text view.
 - **File ▸ Save / Save As…**, a resizable sidebar (drag its edge, double-click to reset) and a **Refresh** button (⌘R / Ctrl+R, F5)
 - **Open with FolderPad**: on Windows, right-click a file, folder or folder background in Explorer (on Windows 11 under *Show more options*; turn it off in the File menu). On macOS, FolderPad is listed in Finder's *Open With* menu, and you can drop files/folders on its Dock icon. Also `folderpad <path>` from a terminal.
 - **Default for text files** (Windows): FolderPad offers to become the default app for `.txt` files instead of Notepad. Windows only lets you change this in Settings, so FolderPad opens the right page and you pick it there. Also under *File ▸ Make Default for Text Files…*
+- **Drag and drop**: drop files or folders anywhere on the window to open them
 - **Path box with Go** above the sidebar: type or paste any folder (or file) path, absolute, relative, or starting with `~`, and press Enter. **↑** goes to the parent folder, and right-click a folder ▸ *Open here* makes it the top of the sidebar. Works on SFTP too, so you are not limited to the home folder (⇧⌘L / Ctrl+Shift+L focuses it)
 - **Blank pages**: ⌘T / Ctrl+T (or the **+** after the tabs) opens an untitled page for scratch work. Save puts it wherever you choose (on this computer or on the SFTP server you are browsing); closing it asks whether to save or discard
 - **Beautify** (the wand button, ⌥⇧F / Shift+Alt+F, or Format ▸ Beautify): formats SQL (MySQL, PostgreSQL, SQL Server, PL/SQL, SQLite, MariaDB dialects), JSON, XML, HTML, CSS/SCSS/LESS, JavaScript/TypeScript, YAML and Markdown. With a selection, only the selection is formatted; it is one undo step
@@ -22,7 +23,19 @@ A small, native-feeling file browser and editor for **local folders and SFTP ser
 
 ## Download
 
-Installers for macOS, Windows and Linux (`.dmg`, `.msi`/`.exe`, `.deb`/`.rpm`/AppImage) are attached to each [release](../../releases) when one is published.
+**Latest version:** these links always fetch the installers of the newest [release](../../releases/latest).
+
+| Platform | Download |
+|---|---|
+| macOS, Apple silicon (M1 and later) | [FolderPad-macos-arm64.dmg](../../releases/latest/download/FolderPad-macos-arm64.dmg) |
+| macOS, Intel | [FolderPad-macos-x64.dmg](../../releases/latest/download/FolderPad-macos-x64.dmg) |
+| Windows (installer) | [FolderPad-windows-x64-setup.exe](../../releases/latest/download/FolderPad-windows-x64-setup.exe) |
+| Windows (MSI, for managed installs) | [FolderPad-windows-x64.msi](../../releases/latest/download/FolderPad-windows-x64.msi) |
+| Linux, AppImage (any distribution, updates itself) | [FolderPad-linux-x86_64.AppImage](../../releases/latest/download/FolderPad-linux-x86_64.AppImage) |
+| Linux, Debian / Ubuntu | [FolderPad-linux-amd64.deb](../../releases/latest/download/FolderPad-linux-amd64.deb) |
+| Linux, Fedora / RHEL | [FolderPad-linux-x86_64.rpm](../../releases/latest/download/FolderPad-linux-x86_64.rpm) |
+
+Older versions are on the [releases](../../releases) page. Builds made between releases (from any branch) are on the [Build workflow](../../actions/workflows/build.yml) runs, under *Artifacts* at the bottom of a run (needs a GitHub sign-in).
 
 Copies installed from a release can update themselves: **FolderPad ▸ Check for Updates…** on macOS, **Help ▸ Check for Updates…** on Windows and Linux. A quiet check also runs once a day (turn it off with *Check for Updates Automatically* in the same menu). On Linux, use the AppImage for in-app updates. Copies built from source can't update themselves.
 

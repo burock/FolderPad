@@ -167,6 +167,12 @@ fn write_text(state: State<Connections>, id: String, path: String, content: Stri
     state.get(&id)?.write(&path, &bytes)
 }
 
+/// Hex editing: overwrites the changed bytes, given as (offset, bytes) runs.
+#[tauri::command(async)]
+fn write_patches(state: State<Connections>, id: String, path: String, patches: Vec<(u64, Vec<u8>)>) -> Result<(), String> {
+    state.get(&id)?.write_at(&path, &patches)
+}
+
 // ---------- native menu ----------
 
 struct MenuChecks(Mutex<HashMap<String, CheckMenuItem<Wry>>>);
@@ -599,7 +605,7 @@ pub fn run() {
         .manage(Connections { map: Mutex::new(map), next: Mutex::new(0) })
         .invoke_handler(tauri::generate_handler![
             open_url,
-            connect_sftp, disconnect, home_dir, list_dir, file_info, read_chunk, read_text, write_text, build_menu, set_menu_checks, file_stat, file_hash, secret_set, secret_get, secret_delete, list_files, search_files, cancel_search, fs_create, fs_rename, fs_delete,
+            connect_sftp, disconnect, home_dir, list_dir, file_info, read_chunk, read_text, write_text, write_patches, build_menu, set_menu_checks, file_stat, file_hash, secret_set, secret_get, secret_delete, list_files, search_files, cancel_search, fs_create, fs_rename, fs_delete,
             take_open_paths, shell_integration, default_app_register, default_app_status, default_app_settings, local_is_network, update_check, update_install, restart_app
         ])
         .build(context)

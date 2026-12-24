@@ -9,6 +9,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion } from "@tauri-apps/api/app";
 import * as beautify from "./beautify";
 import * as md from "./markdown";
+import * as hex from "./hex";
 import "./styles.css";
 
 type Entry = { name: string; path: string; is_dir: boolean; size: number };
@@ -24,7 +25,6 @@ document.documentElement.dataset.os = isMac ? "mac" : /Win/i.test(navigator.plat
 const key = (s: string) => (isMac ? s : s.replace("⇧⌘", "Ctrl+Shift+").replace("⌘", "Ctrl+"));
 const content = $("content");
 const TEXT_LIMIT = 10 * 1024 * 1024;
-const ROW = 18, BYTES = 16, CHUNK = 64 * 1024;
 const fmtSize = (n: number) => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : n < 1073741824 ? (n / 1048576).toFixed(1) + " MB" : (n / 1073741824).toFixed(2) + " GB";
 
 // ======================= connections =======================
@@ -417,10 +417,14 @@ const ckey = (conn: string, path: string) => conn + "\0" + path;
 /** Folders the user has open in the tree, so Refresh can re-open them. */
 const expanded = new Set<string>();
 
+const rowPad = (depth: number) => 6 + depth * 16;
+/** Left edge of the names in rows at `depth`: past the chevron (10px), the icon (15px) and their gaps (5px each). */
+const nameLeft = (depth: number) => rowPad(depth) + 35;
+
 function makeRow(e: { name: string; path: string; is_dir: boolean }, connKey: string, depth: number) {
   const wrap = el("div");
   const row = el("div", "trow");
-  row.style.paddingLeft = 6 + depth * 16 + "px";
+  row.style.paddingLeft = rowPad(depth) + "px";
   const chev = el("span", "chev" + (e.is_dir ? "" : " none"), icon("chevron", 10, 3));
   const ico = el("span", e.is_dir ? "ico-folder" : "ico-file", icon(e.is_dir ? "folder" : "file", 15, 1.6));
   const name = el("span", "name"); name.textContent = e.name;
@@ -477,12 +481,14 @@ const refreshDir = async (conn: string, path: string) => { const d = dirBoxes.ge
 async function mountDir(parent: HTMLElement, connKey: string, path: string, depth: number) {
   dirBoxes.set(ckey(connKey, path), { box: parent, depth });
   parent.textContent = "";
+  // Messages about a folder in the tree line up with its name; the top folder has no row of its own.
+  const note = (cls: string, text: string) => { const n = el("div", cls); n.textContent = text; if (depth) n.style.paddingLeft = nameLeft(depth - 1) + "px"; parent.append(n); };
   try {
     const id = await ensureConn(connKey);
     const entries = await invoke<Entry[]>("list_dir", { id, path });
     for (const e of entries) parent.append(makeRow(e, connKey, depth).wrap);
-    if (!entries.length) parent.append(el("div", "hint", "Empty folder"));
-  } catch (err) { parent.append(el("div", "err", String(err))); }
+    if (!entries.length) note("hint", "Empty folder");
+  } catch (err) { note("err", String(err)); }
 }
 
 // ---- create / rename / delete ----
@@ -619,6 +625,8 @@ type Tab = { id: string; conn: string; name: string; path: string; info: Info; m
   state?: EditorState; meta?: typeof ed.meta; grid?: grid.GridOpts; gridInfo?: string;
   /** A blank page that has never been saved: no path yet, Save asks where to put it. */
   untitled?: boolean;
+  /** Hex view: lock, caret and unsaved byte changes. While it has changes there is no unsaved text (`state`). */
+  hex?: hex.HexDoc;
   /** The file on disk as we last read, saved or acknowledged it (see "files changed by other programs"). */
   disk?: Stamp;
   /** Another program changed or removed the file and we haven't asked about it yet. */
@@ -713,7 +721,7 @@ function updateStatusBar() {
   const left = $("st-left"); left.textContent = "";
   if (!current) { $("st-pos").textContent = $("st-enc").textContent = $("st-eol").textContent = ""; return; }
   if (current.conn !== "local") { left.append(el("span", "dot6"), document.createTextNode(`Connected to ${connLabel(current.conn)} · `)); }
-  const txt = current.mode === "hex" ? "Binary" : current.mode === "grid" ? current.gridInfo ?? "Table" : current.mode === "preview" ? "Markdown preview" : ed.meta.syntax === "None" ? "Plain text" : ed.meta.syntax;
+  const txt = current.mode === "hex" ? hexStatus(current) : current.mode === "grid" ? current.gridInfo ?? "Table" : current.mode === "preview" ? "Markdown preview" : ed.meta.syntax === "None" ? "Plain text" : ed.meta.syntax;
   left.append(document.createTextNode(txt));
   if (isEditMode(current.mode)) {
     $("st-pos").textContent = `Ln ${cursor.line}, Col ${cursor.col}`;
@@ -721,7 +729,7 @@ function updateStatusBar() {
     $("st-eol").textContent = { "\n": "LF", "\r\n": "CRLF", "\r": "CR" }[ed.meta.eol] ?? "LF";
   } else if (current.mode === "grid" || current.mode === "preview") {
     $("st-pos").textContent = fmtSize(current.info.size); $("st-enc").textContent = ed.meta.encoding.toUpperCase(); $("st-eol").textContent = "";
-  } else { $("st-pos").textContent = fmtSize(current.info.size); $("st-enc").textContent = $("st-eol").textContent = ""; }
+  } else { $("st-pos").textContent = (current.hex?.unlocked ? `Offset 0x${current.hex.caret.toString(16)} · ` : "") + fmtSize(current.info.size); $("st-enc").textContent = $("st-eol").textContent = ""; }
 }
 
 function showEmpty() {
@@ -729,7 +737,7 @@ function showEmpty() {
   content.innerHTML = `<div class="empty">${icon("file", 40, 1.2)}<div class="a">Select a file on the left</div><div class="b">or press ${key("⌘K")} to search</div></div>`;
   const nb = el("button", "new-blank"); nb.textContent = `New blank page (${key("⌘T")})`; nb.onclick = () => newBlank();
   content.querySelector(".empty")!.append(nb);
-  for (const id of ["find-field", "seg", "info", "save", "beautify"]) $(id).hidden = true;
+  for (const id of ["find-field", "seg", "info", "save", "beautify", "hex-lock"]) $(id).hidden = true;
   $("replace-bar").hidden = true; $("info-pop").hidden = true;
   renderCrumbs(); renderTabs(); updateStatusBar();
 }
@@ -739,7 +747,7 @@ function stash() {
   if (current && isEditMode(current.mode) && ed.view) { current.state = ed.view.state; current.meta = { ...ed.meta }; }
   else if (current) current.meta = { ...ed.meta };   // grid/hex: keep the encoding and line endings with the tab
 }
-function resetFind() { findQ.value = ""; $("find-count").textContent = ""; $("find-field").classList.remove("has"); }
+function resetFind() { findQ.value = ""; $("find-count").textContent = ""; syncFindField(); }
 
 async function activate(t: Tab) {
   if (current === t) return;
@@ -807,7 +815,7 @@ async function render() {
   $("find-field").hidden = beautifyBtn.hidden = !isEditMode(c.mode);
   infoBtn.hidden = segHex.hidden = !!c.untitled;
   if (c.meta) Object.assign(ed.meta, c.meta);
-  syncSeg();
+  syncSeg(); syncHexLock();
   renderCrumbs();
   dropPreview();
   if (c.mode === "grid" || c.mode === "preview") {
@@ -909,6 +917,7 @@ function setMode(m: Tab["mode"]): Promise<unknown> | undefined {
   const text = m !== "hex";
   if (!current || current.mode === m || (text && current.info.size > TEXT_LIMIT) || (text && m !== "text" && current.info.binary) || (m === "hex" && current.untitled)) return;
   if ((m === "split" || m === "preview") && !isMarkdown(current)) return;
+  if (current.hex?.edits.size) return leaveHex(current, m);
   if (isEditMode(m) || m === "preview") { if (isMarkdown(current)) localStorage.setItem("mdMode", m); }
   stash(); current.mode = m;
   return render().catch(e => (content.textContent = String(e)));
@@ -934,6 +943,7 @@ function once(name: string, fn: () => unknown) {
 async function save() {
   if (current?.untitled) return saveAs();
   if (!current || !current.dirty) return;
+  if (current.hex?.edits.size) return saveHex(current);
   const c = current, text = tabText(c); if (text === null) return;
   // Don't silently overwrite what another program wrote since we read the file.
   if (extMode !== "off" && c.disk) {
@@ -943,7 +953,11 @@ async function save() {
     if (current !== c) return;
   }
   try { await invoke("write_text", { id: c.id, path: c.path, content: text, encoding: ed.meta.encoding }); setDirty(false); await stampTab(c); }
-  catch (e) { await ask("Save failed", String(e)); }
+  catch (e) { await ask("Save failed", String(e)); return; }
+  if (c.mode === "hex") {   // the bytes on screen are from before the save
+    await refreshInfo(c);
+    if (current === c && c.mode === "hex") { syncSeg(); renderHex(c); updateStatusBar(); }
+  }
 }
 saveBtn.onclick = save;
 
@@ -1048,9 +1062,9 @@ async function handlePending() {
   finally { handling = false; }
   renderTabs();
 }
-/** Marks a tab unsaved, so Save writes the version on screen. Tabs that can't be saved (hex) stay as they are. */
+/** Marks a tab unsaved, so Save writes the version on screen. Hex tabs only ever save changed bytes: they stay as they are. */
 function keepMine(t: Tab) {
-  if (t.dirty || tabText(t) === null) return;
+  if (t.dirty || (t.mode === "hex" && t.hex?.unlocked) || tabText(t) === null) return;
   if (t === current) setDirty(true); else { t.dirty = true; renderTabs(); }
 }
 async function resolveExternal(t: Tab) {
@@ -1058,19 +1072,29 @@ async function resolveExternal(t: Tab) {
   if (s === null) return;          // can't tell now; keep the mark and try later
   if (s !== "gone" && t.disk && sameStamp(s, t.disk)) { t.ext = undefined; return; }
   t.ext = undefined;
+  const bytes = t.hex?.edits.size ?? 0;
   if (s === "gone") {
     t.disk = undefined;   // stop watching until it is saved again
+    if (bytes) {   // there is no file left to put the changed bytes in
+      if ((await ask("File deleted", `“${t.name}” was deleted, moved or renamed by another program, so your ${nBytes(bytes)} can't be saved unless it comes back.\nKeep it open?`,
+        { ok: "Keep Open", cancel: "Close Tab" })) === null) await closeTab(t, true);
+      return;
+    }
     const r = await ask("File deleted", `“${t.name}” was deleted, moved or renamed by another program.\nKeep it open? Saving will create it again.`,
       { ok: "Keep Open", cancel: "Close Tab" });
     if (r === null) await closeTab(t); else keepMine(t);
     return;
   }
   if (!t.dirty && extMode === "auto") { await reloadTab(t, s); return; }
-  const r = t.dirty
+  const r = bytes
+    ? await ask("File changed on disk", `“${t.name}” was changed by another program, and you have ${nBytes(bytes)} not saved yet.\nReload it and lose your changes, or keep them on top of the new version?`,
+        { ok: "Reload and Discard Mine", cancel: "Keep Mine" })
+    : t.dirty
     ? await ask("File changed on disk", `“${t.name}” was changed by another program, and you have unsaved changes here.\nReload it and lose your changes, or keep your version? If you keep yours, saving overwrites the other program's changes.`,
         { ok: "Reload and Discard Mine", cancel: "Keep Mine" })
     : await ask("File changed on disk", `“${t.name}” was changed by another program.\nReload it?`, { ok: "Reload", cancel: "Keep This Version" });
   if (r !== null) await reloadTab(t, s);
+  else if (bytes) { t.disk = s; await rebaseHex(t); }
   else { t.disk = s; keepMine(t); }   // don't ask again about this version
 }
 /** Reads the file again. In the editor this is one undoable change, so ⌘Z brings the old text back. */
@@ -1089,7 +1113,7 @@ async function reloadTab(t: Tab, s: Stamp) {
       v.scrollDOM.scrollTop = top;
       setDirty(false); syncMenu(); updateStatusBar();
     } else {
-      t.state = undefined; t.dirty = false;
+      t.state = undefined; t.dirty = false; t.hex?.discard();
       if (!textOk && t.mode !== "hex") t.mode = "hex";
       if (t === current) { setDirty(false); await render(); }
     }
@@ -1130,55 +1154,106 @@ async function runBeautify() {
 beautifyBtn.onclick = () => runBeautify();
 
 // ---- hex ----
-function renderHex(c: NonNullable<typeof current>) {
-  const total = c.info.size, rows = Math.ceil(total / BYTES);
-  content.textContent = "";
-  const box = el("div"); box.id = "hex";
-  const spacer = el("div"); spacer.style.cssText = `height:${rows * ROW + 20}px;position:relative`;
-  box.append(spacer); content.append(box);
-  const cache = new Map<number, Uint8Array>(); const pending = new Set<number>();
-  const offW = Math.max(8, total.toString(16).length);
-  const fetchChunk = (ci: number) => {
-    if (cache.has(ci) || pending.has(ci)) return; pending.add(ci);
-    invoke<ArrayBuffer>("read_chunk", { id: c.id, path: c.path, offset: ci * CHUNK, len: CHUNK })
-      .then(buf => { cache.set(ci, new Uint8Array(buf)); if (cache.size > 40) cache.delete(cache.keys().next().value!); })
-      .finally(() => { pending.delete(ci); draw(); });
-  };
-  const draw = () => {
-    if (current !== c || c.mode !== "hex") return;
-    const first = Math.max(0, Math.floor(box.scrollTop / ROW) - 5);
-    const last = Math.min(rows, first + Math.ceil(box.clientHeight / ROW) + 10);
-    const frag = document.createDocumentFragment();
-    for (let r = first; r < last; r++) {
-      const off = r * BYTES, ci = Math.floor(off / CHUNK), data = cache.get(ci);
-      const line = el("div", "hrow"); line.style.top = 10 + r * ROW + "px";
-      if (!data) { fetchChunk(ci); line.textContent = off.toString(16).padStart(offW, "0"); frag.append(line); continue; }
-      const base = off - ci * CHUNK; let hex = "", asc = "";
-      for (let i = 0; i < BYTES; i++) {
-        if (off + i >= total) { hex += "   "; continue; }
-        const b = data[base + i]; hex += b.toString(16).padStart(2, "0") + (i === 7 ? "  " : " ");
-        asc += b >= 32 && b < 127 ? String.fromCharCode(b) : "·";
-      }
-      line.innerHTML = `<span class="off">${off.toString(16).padStart(offW, "0")}</span>  ${hex} <span class="asc">${asc.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</span>`;
-      frag.append(line);
+// Opens locked. Unlocked, typing replaces bytes (src/hex.ts); Save writes only the changed ones in place.
+const lockBtn = $<HTMLButtonElement>("hex-lock");
+let hexView: hex.HexView | null = null;
+const nBytes = (n: number) => `${n.toLocaleString()} changed byte${n === 1 ? "" : "s"}`;
+const hexStatus = (t: Tab) => `Binary · ${t.hex?.unlocked ? "editing" : "locked"}` + (t.hex?.edits.size ? ` · ${nBytes(t.hex.edits.size)}` : "");
+
+function renderHex(c: Tab) {
+  const doc = c.hex ??= new hex.HexDoc();
+  if (c.dirty && !doc.edits.size) doc.unlocked = false;   // text changed since: unlocking asks to save it first
+  hexView = hex.mountHex(content, doc, {
+    size: c.info.size,
+    read: (offset, len) => invoke<ArrayBuffer>("read_chunk", { id: c.id, path: c.path, offset, len }),
+    onEdit: () => {
+      c.state = undefined;   // clean text from before the change: read it again when it is shown next
+      if (c === current) { if (c.dirty !== doc.edits.size > 0) setDirty(doc.edits.size > 0); updateStatusBar(); }
+    },
+    onCaret: () => { if (c === current) updateStatusBar(); },
+  });
+  syncHexLock();
+}
+function syncHexLock() {
+  const on = !!current?.hex?.unlocked;
+  lockBtn.hidden = current?.mode !== "hex";
+  lockBtn.innerHTML = icon(on ? "unlock" : "lock", 14, 1.8) + `<span>${on ? "Lock" : "Unlock"}</span>`;
+  lockBtn.classList.toggle("on", on);
+  lockBtn.title = on ? "Editing is on. Click to lock the bytes again" : "The bytes are locked. Click to edit them";
+}
+async function toggleHexLock() {
+  const c = current; if (c?.mode !== "hex" || !c.hex) return;
+  if (!c.hex.unlocked) {
+    if (ed.meta.readonly) { await ask("Hex mode", "Editing is turned off for this file (Format ▸ Prevent Editing)."); return; }
+    if (c.dirty && !c.hex.edits.size) {   // unsaved text: the bytes shown here are still the old ones
+      if ((await ask("Unsaved text changes", `“${c.name}” has changes from the Text view that aren't saved yet. Save them before editing the bytes?`, { ok: "Save and Unlock" })) === null) return;
+      await save();
+      if (c.dirty || current !== c || c.mode !== "hex") return;
     }
-    spacer.replaceChildren(frag);
-  };
-  box.onscroll = draw; draw();
+  }
+  c.hex.unlocked = !c.hex.unlocked;
+  syncHexLock(); hexView?.redraw(); updateStatusBar();
+  if (c.hex.unlocked) hexView?.focus();
+}
+lockBtn.onclick = () => toggleHexLock();
+
+/** Size, binary or not: may differ after bytes changed. */
+async function refreshInfo(t: Tab) {
+  try { t.info = await invoke<Info>("file_info", { id: t.id, path: t.path }); } catch { /* keep what we had */ }
+}
+async function saveHex(c: Tab) {
+  const doc = c.hex!;
+  if (extMode !== "off" && c.disk) {
+    const s = await diskStamp(c);
+    if (s && s !== "gone" && !sameStamp(s, c.disk)
+      && (await ask("File changed on disk", `“${c.name}” was changed by another program since you opened it.\nWrite your ${nBytes(doc.edits.size)} into the new version?`, { ok: "Write" })) === null) return;
+  }
+  const snap = doc.snapshot(), view = hexView;
+  try { await invoke("write_patches", { id: c.id, path: c.path, patches: hex.patchesOf(snap) }); }
+  catch (e) { await ask("Save failed", String(e)); return; }
+  doc.saved(snap); if (view === hexView) view?.written(snap);
+  c.dirty = doc.edits.size > 0;
+  await Promise.all([stampTab(c), refreshInfo(c)]);
+  if (current === c) { setDirty(doc.edits.size > 0); syncSeg(); updateStatusBar(); } else renderTabs();
+}
+/** Keeps the changed bytes on top of a file another program rewrote. */
+async function rebaseHex(t: Tab) {
+  await refreshInfo(t);
+  const lost = t.hex!.rebase(t.info.size);
+  t.dirty = t.hex!.edits.size > 0;
+  if (t === current) { setDirty(t.dirty); await render(); } else renderTabs();
+  if (lost) await ask("File is shorter now", `“${t.name}” now ends earlier, so ${nBytes(lost)} past its new end had to be dropped.`, { noCancel: true });
+}
+/** The other views read the file from disk, so changed bytes are saved or dropped first. */
+async function leaveHex(c: Tab, m: Tab["mode"]) {
+  const r = await ask("Unsaved byte changes", `Save the ${nBytes(c.hex!.edits.size)} in “${c.name}” before leaving the hex view?`, { ok: "Save", alt: "Don't Save" });
+  if (r === null || current !== c) return;
+  if (r === ALT) { c.hex!.discard(); setDirty(false); } else await save();
+  if (!c.hex!.edits.size && current === c) await setMode(m);
 }
 
 // ======================= find in this file =======================
+const findPrev = $<HTMLButtonElement>("find-prev"), findNext = $<HTMLButtonElement>("find-next");
+findPrev.innerHTML = icon("chevron-up", 14, 2.2); findNext.innerHTML = icon("chevron-down", 14, 2.2);
+function syncFindField() {
+  $("find-field").classList.toggle("has", !!findQ.value);
+  findPrev.disabled = findNext.disabled = !findQ.value;
+}
+function stepFind(dir: "next" | "prev") { ed.find[dir](); updateFindCount(); }
 function updateFindCount() {
   const { count, index } = ed.matchStats();
   $("find-count").textContent = findQ.value ? (count ? `${index}/${count}` : "0") : "";
-  $("find-field").classList.toggle("has", !!findQ.value);
+  syncFindField();
 }
 const pushQuery = () => { ed.setQuery(findQ.value, $<HTMLInputElement>("repl-q").value); updateFindCount(); };
 findQ.oninput = pushQuery;
 findQ.onkeydown = e => {
-  if (e.key === "Enter") { e.preventDefault(); e.shiftKey ? ed.find.prev() : ed.find.next(); updateFindCount(); }
+  if (e.key === "Enter") { e.preventDefault(); stepFind(e.shiftKey ? "prev" : "next"); }
   else if (e.key === "Escape") { findQ.value = ""; ed.clearQuery(); updateFindCount(); ed.view?.focus(); }
 };
+$("find-nav").onmousedown = e => e.preventDefault();   // keep the focus (and caret) where it is
+findPrev.onclick = () => stepFind("prev");
+findNext.onclick = () => stepFind("next");
 function focusFind() { if (!current || !isEditMode(current.mode)) return; findQ.focus(); findQ.select(); }
 $("repl-q").oninput = pushQuery;
 $("repl-one").onclick = () => { ed.find.replaceOne(); updateFindCount(); };
@@ -1374,6 +1449,7 @@ function palRefresh() {
     if (current && !current.untitled) {
       acts.push({ kind: "action", label: "Reveal in sidebar", run: () => { showSidebar(); reveal(current!.conn, current!.path); } });
       acts.push({ kind: "action", label: current.mode === "hex" ? "Show as text" : "Show as hex", shortcut: key("⇧⌘H"), run: () => setMode(current!.mode === "hex" ? "text" : "hex") });
+      if (current.mode === "hex") acts.push({ kind: "action", label: current.hex?.unlocked ? "Lock hex editing" : "Unlock hex editing", run: () => toggleHexLock() });
       if (!current.info.binary && current.info.size <= TEXT_LIMIT) acts.push({ kind: "action", label: current.mode === "grid" ? "Show as text" : "Show as table (CSV / fixed width)", run: () => setMode(current!.mode === "grid" ? "text" : "grid") });
       acts.push({ kind: "action", label: "File info", shortcut: key("⌘I"), run: toggleInfo });
     }
@@ -1456,7 +1532,7 @@ async function onMenu(id: string) {
   if (id === "explorer-menu") { await setExplorerMenu(!explorerMenuOn()); syncMenu(); return; }
   if (kind === "find") {
     if (val === "open") focusFind(); else if (val === "replace") showReplace();
-    else if (val === "next") { ed.find.next(); updateFindCount(); } else if (val === "prev") { ed.find.prev(); updateFindCount(); } else if (val === "goto") ed.find.goto();
+    else if (val === "next" || val === "prev") stepFind(val); else if (val === "goto") ed.find.goto();
     return;
   }
   switch (kind) {
@@ -1475,7 +1551,10 @@ async function onMenu(id: string) {
     case "guides": p.guides = !p.guides; break;
     case "pageguide": p.pageGuide = !p.pageGuide; break;
     case "wrap": p.wrap = !p.wrap; break;
-    case "readonly": ed.meta.readonly = !ed.meta.readonly; break;
+    case "readonly":
+      ed.meta.readonly = !ed.meta.readonly;
+      if (ed.meta.readonly && current?.hex?.unlocked) { current.hex.unlocked = false; syncHexLock(); hexView?.redraw(); }
+      break;
     default: return;
   }
   ed.savePrefs(); ed.reconfigure(); syncMenu(); updateStatusBar();
@@ -1582,8 +1661,8 @@ $("refresh-btn").onclick = () => refreshView();
 }
 
 // ======================= "Open with FolderPad" =======================
-/** Opens a file or folder handed to us by the OS (command line, Explorer/Finder "Open with"). */
-async function openPath(path: string) {
+/** Opens a file or folder handed to us by the OS (command line, Explorer/Finder "Open with", a drop on the window). */
+async function openPath(path: string, show = true) {
   const st = await invoke<{ is_dir: boolean }>("file_stat", { id: "local", path }).catch(() => null);
   if (!st) return;
   if (st.is_dir) {
@@ -1592,11 +1671,26 @@ async function openPath(path: string) {
     if (c) { await c.expand(); lastSel = { conn: "local", path, is_dir: true }; }
   } else {
     await openFile("local", path, baseName(path));
-    reveal("local", path);
+    if (show) reveal("local", path);
   }
 }
-const openPaths = async (paths: string[]) => { for (const p of paths) await openPath(p); };
+/** With several files, only the last one (the tab left in front) is shown in the sidebar. */
+const openPaths = async (paths: string[]) => { for (const [i, p] of paths.entries()) await openPath(p, i === paths.length - 1); };
 listen<string[]>("open-paths", e => openPaths(e.payload));
+
+// Files and folders dropped on the window. Tauri reports these itself, with full paths; the page's own drop
+// events have none. Dragged text comes without paths. A dialog waits for its answer first.
+const dropHint = $("drop-hint");
+const modalOpen = () => !!document.querySelector("dialog[open]");
+getCurrentWindow().onDragDropEvent(({ payload: d }) => {
+  if (d.type === "enter") dropHint.hidden = !d.paths.length || modalOpen();
+  else if (d.type === "leave") dropHint.hidden = true;
+  else if (d.type === "drop") {
+    dropHint.hidden = true;
+    if (!d.paths.length || modalOpen()) return;
+    closePalette(); openPaths(d.paths);
+  }
+}).catch(() => {});
 
 // Windows: the Explorer right-click entry lives in the user's registry; we (re)write it at startup so it
 // follows the app if it moves, and the File menu can turn it off.
@@ -1734,6 +1828,7 @@ getCurrentWindow().onCloseRequested(async ev => {
 beautifyBtn.title = `Beautify: format SQL, JSON, XML, HTML… (${isMac ? "⌥⇧F" : "Shift+Alt+F"})`; upBtn.title = "Parent folder";
 $("fif-btn").title = `Find in files (${key("⇧⌘F")})`; $("collapse-btn").title = `Hide folders pane (${key("⌘B")})`;
 $("show-side").title = `Show folders pane (${key("⌘B")})`; $("refresh-btn").title = `Refresh (${key("⌘R")})`; infoBtn.title = `File info (${key("⌘I")})`;
+findPrev.title = `Previous match (${isMac ? "⇧↩" : "Shift+Enter"})`; findNext.title = `Next match (${isMac ? "↩" : "Enter"})`;
 document.querySelector("#find-field kbd")!.textContent = key("⌘F");
 (async () => {
   homePath = await homeOf("local");

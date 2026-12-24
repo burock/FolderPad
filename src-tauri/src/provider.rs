@@ -57,6 +57,8 @@ pub trait Provider: Send + Sync {
     fn read_range(&self, path: &str, offset: u64, len: usize) -> Result<Vec<u8>, String>;
     fn size(&self, path: &str) -> Result<u64, String>;
     fn write(&self, path: &str, data: &[u8]) -> Result<(), String>;
+    /// Overwrites bytes inside an existing file, leaving the rest and its size alone.
+    fn write_at(&self, path: &str, patches: &[(u64, Vec<u8>)]) -> Result<(), String>;
     fn home(&self) -> Result<String, String>;
     fn stat(&self, path: &str) -> Result<Stat, String>;
     fn mkdir(&self, path: &str) -> Result<(), String>;
@@ -84,6 +86,18 @@ pub fn looks_binary(sample: &[u8]) -> bool {
         Ok(_) => false,
         Err(e) => e.error_len().is_some(),
     }
+}
+
+/// Writes each patch at its offset. Nothing is written if one reaches past the end of the file.
+fn apply_patches(f: &mut (impl Write + Seek), size: u64, patches: &[(u64, Vec<u8>)]) -> Result<(), String> {
+    if patches.iter().any(|(off, b)| off.checked_add(b.len() as u64).is_none_or(|end| end > size)) {
+        return Err("The file is shorter than when it was opened. Nothing was written.".into());
+    }
+    for (off, bytes) in patches {
+        f.seek(SeekFrom::Start(*off)).map_err(|e| e.to_string())?;
+        f.write_all(bytes).map_err(|e| e.to_string())?;
+    }
+    f.flush().map_err(|e| e.to_string())
 }
 
 pub struct Local;
@@ -160,6 +174,11 @@ impl Provider for Local {
             .open(path)
             .map_err(|e| e.to_string())?;
         f.write_all(data).map_err(|e| e.to_string())
+    }
+    fn write_at(&self, path: &str, patches: &[(u64, Vec<u8>)]) -> Result<(), String> {
+        let mut f = OpenOptions::new().write(true).open(path).map_err(|e| e.to_string())?;
+        let size = f.metadata().map_err(|e| e.to_string())?.len();
+        apply_patches(&mut f, size, patches)
     }
     fn mkdir(&self, path: &str) -> Result<(), String> {
         fs::create_dir(path).map_err(|e| e.to_string())
@@ -290,6 +309,13 @@ impl Provider for Sftp {
         let mut f = self.sftp.create(Path::new(path)).map_err(|e| e.to_string())?;
         f.write_all(data).map_err(|e| e.to_string())
     }
+    fn write_at(&self, path: &str, patches: &[(u64, Vec<u8>)]) -> Result<(), String> {
+        let size = self.size(path)?;
+        let mut f = self.sftp
+            .open_mode(Path::new(path), ssh2::OpenFlags::WRITE, 0o644, ssh2::OpenType::File)
+            .map_err(|e| e.to_string())?;
+        apply_patches(&mut f, size, patches)
+    }
     fn mkdir(&self, path: &str) -> Result<(), String> {
         self.sftp.mkdir(Path::new(path), 0o755).map_err(|e| e.to_string())
     }
@@ -320,5 +346,26 @@ impl Provider for Sftp {
             .realpath(Path::new("."))
             .map(|p| p.to_string_lossy().replace('\\', "/"))
             .map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_at_replaces_bytes_in_place() {
+        let p = std::env::temp_dir().join(format!("folderpad-write-at-{}", std::process::id()));
+        let path = p.to_str().unwrap();
+        fs::write(&p, b"0123456789").unwrap();
+        Local.write_at(path, &[(0, b"AB".to_vec()), (9, vec![0])]).unwrap();
+        assert_eq!(fs::read(&p).unwrap(), b"AB2345678\0");
+        // One patch out of range: none of them is written, and the file doesn't grow.
+        assert!(Local.write_at(path, &[(2, b"x".to_vec()), (9, b"yz".to_vec())]).is_err());
+        assert!(Local.write_at(path, &[(u64::MAX, b"x".to_vec())]).is_err());
+        assert_eq!(fs::read(&p).unwrap(), b"AB2345678\0");
+        fs::remove_file(&p).unwrap();
+        assert!(Local.write_at(path, &[(0, b"x".to_vec())]).is_err());
+        assert!(!p.exists());
     }
 }
