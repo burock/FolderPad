@@ -175,12 +175,13 @@ dialog form { display:flex; flex-direction:column; gap:8px; } dialog label { dis
 dialog input:not([type=checkbox]) { padding:5px 8px; background:var(--field); border:0; border-radius:7px; outline:0; color:var(--t1); font-size:13px; }
 dialog input:focus { box-shadow:0 0 0 3px rgba(0,122,255,.35); }
 dialog .row { display:flex; justify-content:flex-end; gap:8px; margin-top:6px; height:auto; }
-dialog .row button { padding:4px 14px; border-radius:6px; background:var(--seg); }
+dialog .row button { padding:4px 14px; white-space:nowrap; border-radius:6px; background:var(--seg); }
 dialog .row button.primary { background:var(--accent); color:#fff; font-weight:500; }
 label.check { flex-direction:row !important; align-items:center; gap:6px !important; }
 #update-msg { margin:0 0 10px; font-size:12px; color:var(--t2); }
 #update-bar { width:100%; accent-color:var(--accent); }
-#ask-msg { white-space:pre-wrap; word-break:break-all; margin:0; font-size:12px; color:var(--t2); }
+#ask-dialog { width:420px; }
+#ask-msg { white-space:pre-wrap; overflow-wrap:anywhere; margin:0; font-size:12px; color:var(--t2); }
 
 ::-webkit-scrollbar { width:10px; height:10px; }
 ::-webkit-scrollbar-thumb { background:rgba(128,128,128,.35); border-radius:5px; border:3px solid transparent; background-clip:content-box; }

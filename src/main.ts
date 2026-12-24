@@ -770,6 +770,7 @@ async function openFile(connKey: string, path: string, name: string) {
     Object.assign(ed.meta, { encoding: info.encoding, readonly: false, syntax: "AUTO" });
     saveBtn.disabled = true;
     renderTabs(); await render();
+    if (connKey === "local" && !info.binary) offerDefaultApp();
   } catch (err) { content.textContent = ""; content.append(el("div", "err", String(err))); }
 }
 
@@ -1527,6 +1528,7 @@ async function onMenu(id: string) {
   }
   if (kind === "extchange") { setExtMode(val as ExtMode); syncMenu(); return; }
   if (id === "beautify") { once("beautify", runBeautify); return; }
+  if (id === "default-app") { once("default-app", chooseDefaultApp); return; }
   if (id === "explorer-menu") { await setExplorerMenu(!explorerMenuOn()); syncMenu(); return; }
   if (kind === "find") {
     if (val === "open") focusFind(); else if (val === "replace") showReplace();
@@ -1699,6 +1701,55 @@ async function setExplorerMenu(on: boolean) {
   catch (e) { await ask("Explorer menu", String(e)); }
 }
 
+// ======================= default app for text files (Windows) =======================
+// Windows only lets the user change a default app, in Settings. So we ask, open FolderPad's page there,
+// and look again when the user comes back.
+type DefaultApp = { supported: boolean; is_default: boolean; own_page: boolean };
+const DEFAULT_ASK_AGAIN = 7 * 24 * 3600_000;
+let defaultOffered = false;   // at most once per run
+
+/** After a text file opens: offers to become the default app, unless it is already or the user said no. */
+async function offerDefaultApp() {
+  const answer = localStorage.getItem("defaultApp") ?? "";   // "never", or when the user said "Not Now"
+  if (defaultOffered || !isWin() || answer === "never" || Date.now() - Number(answer) < DEFAULT_ASK_AGAIN) return;
+  defaultOffered = true;
+  await sleep(1200);   // let the file show first
+  const s = await invoke<DefaultApp>("default_app_status").catch(() => null);
+  if (!s?.supported || s.is_default) return;
+  if (document.querySelector("dialog[open]")) { defaultOffered = false; return; }   // busy: try with the next file
+  const answered = ask("FolderPad", `Would you like to make it default for your text files?\n\n${defaultAppSteps(s)}`,
+    { ok: "Open Settings", cancel: "Not Now", alt: "Don't Ask Again" });
+  $("ask-cancel").focus();   // it appears unasked: a stray Enter should only put it off
+  const r = await answered;
+  if (r === "ok") await openDefaultApps();
+  else localStorage.setItem("defaultApp", r === ALT ? "never" : String(Date.now()));
+}
+
+const defaultAppSteps = (s: DefaultApp) => s.own_page
+  ? "Windows asks you to confirm this in Settings: click .txt, pick FolderPad, then Set default."
+  : "Windows asks you to confirm this in Settings: click “Choose default apps by file type”, find .txt and pick FolderPad.";
+
+/** File ▸ Make Default for Text Files… */
+async function chooseDefaultApp() {
+  const s = await invoke<DefaultApp>("default_app_status");
+  if (s.is_default) { await ask("Default text editor", "FolderPad is already the default for .txt files.", { noCancel: true }); return; }
+  if (await ask("Default text editor", defaultAppSteps(s), { ok: "Open Settings" }) !== null) await openDefaultApps();
+}
+
+async function openDefaultApps() {
+  try { await invoke("default_app_register"); await invoke("default_app_settings"); }
+  catch (e) { await ask("Default text editor", String(e), { noCancel: true }); return; }
+  // Confirm once the user is back from Settings. If nothing changed, stay quiet and ask again in a week.
+  localStorage.setItem("defaultApp", String(Date.now()));
+  removeEventListener("focus", confirmDefaultApp); addEventListener("focus", confirmDefaultApp);
+}
+async function confirmDefaultApp() {
+  const s = await invoke<DefaultApp>("default_app_status").catch(() => null);
+  if (!s?.is_default || document.querySelector("dialog[open]")) return;
+  removeEventListener("focus", confirmDefaultApp);
+  await ask("Default text editor", "FolderPad now opens your .txt files.", { noCancel: true });
+}
+
 // ======================= updates =======================
 // Help/FolderPad ▸ Check for Updates… asks GitHub (the latest release's latest.json) through the
 // updater plugin. With "Check for Updates Automatically" on, a quiet check runs at most once a day
@@ -1725,6 +1776,7 @@ async function checkForUpdates(quiet: boolean) {
     return;
   }
   if (quiet && localStorage.getItem("updateSkip") === u.version) return;
+  while (quiet && document.querySelector("dialog[open]")) await sleep(1000);   // don't replace a question that is on screen
   // The Build workflow's stock release text is for the web page, not for here.
   let notes = (u.notes ?? "").replace("See the assets below to download and install.", "").trim();
   if (notes.length > 500) notes = notes.slice(0, 500) + "…";
@@ -1783,6 +1835,7 @@ document.querySelector("#find-field kbd")!.textContent = key("⌘F");
   showEmpty(); renderRail(); showRail("home");
   invoke("build_menu", { languages: ed.languageNames }).then(() => { ed.reconfigure(); syncMenu(); });
   if (explorerMenuOn()) invoke("shell_integration", { on: true }).catch(() => {});
+  if (isWin()) invoke("default_app_register").catch(() => {});
   openPaths(await invoke<string[]>("take_open_paths"));
   setTimeout(autoCheckForUpdates, 8000);
   document.documentElement.dataset.theme = ed.isDark() ? "dark" : "light";

@@ -8,6 +8,7 @@ A small, native-feeling file browser and editor for **local folders and SFTP ser
 - **CSV / TSV / fixed-width files** open in a read-only **Grid** view: the delimiter (comma, semicolon, tab, pipe or any character) is detected, fixed-width columns are found from the space gaps and can be adjusted by clicking a ruler; numbers are right-aligned. Edit in the Text view.
 - **File ▸ Save / Save As…**, a resizable sidebar (drag its edge, double-click to reset) and a **Refresh** button (⌘R / Ctrl+R, F5)
 - **Open with FolderPad**: on Windows, right-click a file, folder or folder background in Explorer (on Windows 11 under *Show more options*; turn it off in the File menu). On macOS, FolderPad is listed in Finder's *Open With* menu, and you can drop files/folders on its Dock icon. Also `folderpad <path>` from a terminal.
+- **Default for text files** (Windows): FolderPad offers to become the default app for `.txt` files instead of Notepad. Windows only lets you change this in Settings, so FolderPad opens the right page and you pick it there. Also under *File ▸ Make Default for Text Files…*
 - **Drag and drop**: drop files or folders anywhere on the window to open them
 - **Path box with Go** above the sidebar: type or paste any folder (or file) path, absolute, relative, or starting with `~`, and press Enter. **↑** goes to the parent folder, and right-click a folder ▸ *Open here* makes it the top of the sidebar. Works on SFTP too, so you are not limited to the home folder (⇧⌘L / Ctrl+Shift+L focuses it)
 - **Blank pages**: ⌘T / Ctrl+T (or the **+** after the tabs) opens an untitled page for scratch work. Save puts it wherever you choose (on this computer or on the SFTP server you are browsing); closing it asks whether to save or discard
@@ -72,6 +73,7 @@ Platform notes:
 | `src-tauri/src/provider.rs` | `Provider` trait with `Local` and `Sftp` implementations (add FTP/S3/WebDAV here) |
 | `src-tauri/src/lib.rs` | Tauri commands, native menu, search, keychain access |
 | `src-tauri/src/shell.rs` | Windows Explorer "Open with FolderPad" registry entries |
+| `src-tauri/src/default_app.rs` | Windows default-app registration for text files |
 | `src-tauri/Info.plist` | macOS document types (Finder "Open With") |
 
 ## License
