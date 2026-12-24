@@ -649,6 +649,7 @@ const mdMode = (): Tab["mode"] => { const m = localStorage.getItem("mdMode"); re
 /** Images, PDF and Office files, which have a "view" mode. SVG is the one that is also text. */
 const isViewable = (t: Tab) => !t.untitled && viewer.kindOf(t.name) !== null;
 const isSvg = (t: Tab) => viewer.extOf(t.name) === "svg";
+let gridView: ReturnType<typeof grid.mountGrid> | null = null;
 let preview: md.Preview | null = null, previewTimer = 0;
 let fileView: viewer.Viewer | null = null;
 function dropPreview() { clearTimeout(previewTimer); preview?.dispose(); preview = null; fileView?.dispose(); fileView = null; }
@@ -691,6 +692,12 @@ function renderTabs() {
     d.append(n, x);
     d.onmousedown = ev => { if (ev.button === 1) { ev.preventDefault(); closeTab(t); } };
     d.onclick = () => activate(t);
+    d.oncontextmenu = ev => {
+      ev.preventDefault();
+      const items: [string, () => void][] = [["Close", () => closeTab(t)], ["Close All", () => closeTabs([...tabs])]];
+      if (tabs.length > 1) items.push(["Close All But This", () => closeTabs(tabs.filter(x => x !== t), t)]);
+      showCtx(ev, items);
+    };
     bar.append(d);
     if (t === current) queueMicrotask(() => d.scrollIntoView({ inline: "nearest", block: "nearest" }));
   }
@@ -780,6 +787,7 @@ async function openFile(connKey: string, path: string, name: string) {
     Object.assign(ed.meta, { encoding: info.encoding, readonly: false, syntax: "AUTO" });
     saveBtn.disabled = true;
     renderTabs(); await render();
+    if (connKey === "local" && !info.binary) offerDefaultApp();
   } catch (err) { content.textContent = ""; content.append(el("div", "err", String(err))); }
 }
 
@@ -815,6 +823,38 @@ async function closeTab(t: Tab, force = false) {
   }
   renderTabs();
 }
+/**
+ * Closes several tabs, leaving `keep` in front. Asks once about unsaved changes, before anything closes:
+ * Cancel, or a save that fails or is cancelled, leaves every tab open.
+ */
+async function closeTabs(list: Tab[], keep?: Tab) {
+  if (!list.length || handling || document.querySelector("dialog[open]")) return;
+  handling = true;   // no "changed on disk" questions in between; saving checks that itself
+  try {
+    const dirty = list.filter(t => t.dirty);
+    if (dirty.length) {
+      const one = dirty.length === 1, names = dirty.slice(0, 8).map(t => `“${t.name}”`).join("\n") + (dirty.length > 8 ? `\nand ${dirty.length - 8} more` : "");
+      const r = await ask("Unsaved changes", one ? `Do you want to save the changes to “${dirty[0].name}”?` : `Do you want to save the changes to these ${dirty.length} files?\n${names}`,
+        { ok: !one ? "Save All" : dirty[0].untitled ? "Save…" : "Save", alt: "Don't Save" });
+      if (r === null) return;
+      if (r !== ALT) {
+        for (const t of dirty) {
+          if (!tabs.includes(t)) continue;   // an earlier Save As replaced this file
+          await activate(t);
+          await (t.untitled ? saveAs() : save());
+          if (t.dirty) return;
+        }
+        if (list.some(t => t.dirty && tabs.includes(t))) return;   // edited meanwhile
+      }
+    }
+    for (const t of list) { const i = tabs.indexOf(t); if (i >= 0) tabs.splice(i, 1); }
+    if (current && !tabs.includes(current)) { current = null; ed.destroy(); }
+    const next = keep && tabs.includes(keep) ? keep : current ?? tabs[0];
+    if (next) await activate(next); else showEmpty();
+  } finally { handling = false; }
+  renderTabs(); handlePending();
+}
+const closeOthers = () => { if (current) closeTabs(tabs.filter(t => t !== current), current); };
 function cycleTab(dir: number) { if (tabs.length > 1 && current) activate(tabs[(tabs.indexOf(current) + dir + tabs.length) % tabs.length]); }
 
 async function render() {
@@ -846,7 +886,7 @@ async function render() {
       if (current === c && preview === p) p.el.focus();
       syncMenu(); updateStatusBar(); return;
     }
-    grid.mountGrid(content, text, c.grid ?? grid.defaultOpts(), o => (c.grid = o),
+    gridView = grid.mountGrid(content, text, c.grid ?? grid.defaultOpts(), o => (c.grid = o),
       (kind, rows) => { c.gridInfo = `${kind} · ${rows.toLocaleString()} rows`; if (current === c) updateStatusBar(); });
   } else if (isEditMode(c.mode)) {
     if (c.state) {
@@ -1512,6 +1552,9 @@ function palRefresh() {
       acts.push({ kind: "action", label: current.mode === "preview" ? "Edit Markdown" : "Preview Markdown", shortcut: key("⇧⌘V"), run: togglePreview });
       acts.push({ kind: "action", label: current.mode === "split" ? "Close side-by-side preview" : "Markdown: edit and preview side by side", run: () => setMode(current!.mode === "split" ? "text" : "split") });
     }
+    if (tabs.length) acts.push({ kind: "action", label: "Close all tabs", shortcut: key("⇧⌘W"), run: () => closeTabs([...tabs]) });
+    if (tabs.length > 1) acts.push({ kind: "action", label: "Close all tabs but this", run: closeOthers });
+    acts.push({ kind: "action", label: "Font and size…", run: () => chooseFont() });
     acts.push({ kind: "action", label: "Add connection…", run: () => openNewConn() });
     for (const a of acts) if (!q || a.label.toLowerCase().includes(q.toLowerCase())) palItems.push(a);
   }
@@ -1564,7 +1607,13 @@ function syncMenu() {
 }
 async function onMenu(id: string) {
   const p = ed.prefs, kind = id.split(":")[0], val = id.slice(id.indexOf(":") + 1);
-  if (kind === "tab") { if (val === "close") { if (current) closeTab(current); } else cycleTab(val === "next" ? 1 : -1); return; }
+  if (kind === "tab" && !/^\d+$/.test(val)) {   // tab:2, tab:4… is the tab width, below
+    if (val === "close") { if (current) closeTab(current); }
+    else if (val === "closeall") once("closeall", () => closeTabs([...tabs]));
+    else if (val === "closeothers") closeOthers();
+    else cycleTab(val === "next" ? 1 : -1);
+    return;
+  }
   if (kind === "file") {
     if (val === "save") once("save", save);
     else if (val === "saveas") once("saveas", saveAs);
@@ -1575,6 +1624,7 @@ async function onMenu(id: string) {
     else { const s = await currentScope(); createItem(s.conn, s.path, val === "newfolder"); }
     return;
   }
+  if (id === "font:choose") { chooseFont(); return; }
   if (id === "sidebar-pin") { setPinned(!sidePinned); return; }
   if (kind === "update") {
     if (val === "check") once("update", () => checkForUpdates(false));
@@ -1584,6 +1634,7 @@ async function onMenu(id: string) {
   if (kind === "extchange") { setExtMode(val as ExtMode); syncMenu(); return; }
   if (fileView && ["font:bigger", "font:smaller", "font:reset"].includes(id)) { fileView.zoom(val === "bigger" ? 1 : val === "smaller" ? -1 : 0); return; }
   if (id === "beautify") { once("beautify", runBeautify); return; }
+  if (id === "default-app") { once("default-app", chooseDefaultApp); return; }
   if (id === "explorer-menu") { await setExplorerMenu(!explorerMenuOn()); syncMenu(); return; }
   if (kind === "find") {
     if (val === "open") focusFind(); else if (val === "replace") showReplace();
@@ -1612,7 +1663,44 @@ async function onMenu(id: string) {
       break;
     default: return;
   }
-  ed.savePrefs(); ed.reconfigure(); syncMenu(); updateStatusBar();
+  ed.savePrefs(); ed.reconfigure(); if (kind === "font") refont();
+  syncMenu(); updateStatusBar();
+}
+
+// ---- font for file contents ----
+/** The grid and hex views lay their rows out themselves, so they need telling when the font changes. */
+function refont() {
+  if (current?.mode === "grid") gridView?.refont();
+  else if (current?.mode === "hex") hexView?.refont();
+}
+const fontDlg = $<HTMLDialogElement>("font-dialog"), fontSel = $<HTMLSelectElement>("font-family"), fontSize = $<HTMLInputElement>("font-size");
+let monoFonts: string[] | null = null;
+function fillFonts() {
+  const fam = ed.prefs.fontFamily, opt = (value: string, text: string) => { const o = el("option"); o.value = value; o.textContent = text; return o; };
+  fontSel.replaceChildren(opt("", "Default"));
+  if (fam && !monoFonts?.includes(fam)) fontSel.append(opt(fam, monoFonts ? `${fam} (not installed)` : fam));
+  for (const f of monoFonts ?? []) { const o = opt(f, f); o.style.fontFamily = ed.monoStack(f); fontSel.append(o); }
+  if (!monoFonts) { const o = opt("", "Loading fonts…"); o.disabled = true; fontSel.append(o); }
+  fontSel.value = fam;
+}
+/** Changes show in the open file right away; Cancel puts the old font back. */
+async function chooseFont() {
+  if (document.querySelector("dialog[open]")) return;
+  const p = ed.prefs, before = { fontFamily: p.fontFamily, fontSize: p.fontSize };
+  const show = () => { ed.reconfigure(); refont(); };
+  let ok = false;
+  fillFonts(); fontSize.value = String(p.fontSize);
+  fontSel.onchange = () => { p.fontFamily = fontSel.value; show(); };
+  fontSize.oninput = () => { if (fontSize.value && fontSize.checkValidity()) { p.fontSize = Number(fontSize.value); show(); } };
+  $("font-reset").onclick = () => { p.fontFamily = ""; p.fontSize = ed.DEFAULT_FONT; fontSel.value = ""; fontSize.value = String(p.fontSize); show(); };
+  $("font-cancel").onclick = () => fontDlg.close();
+  $("font-form").onsubmit = () => { ok = true; };
+  fontDlg.onclose = () => { if (ok) ed.savePrefs(); else { Object.assign(p, before); show(); } ed.view?.focus(); };
+  fontDlg.showModal();
+  if (!monoFonts) {
+    monoFonts = await invoke<string[]>("mono_fonts").catch(() => []);
+    if (fontDlg.open) fillFonts();
+  }
 }
 listen<string>("menu", e => onMenu(e.payload));
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => ed.reconfigure());
@@ -1756,6 +1844,55 @@ async function setExplorerMenu(on: boolean) {
   catch (e) { await ask("Explorer menu", String(e)); }
 }
 
+// ======================= default app for text files (Windows) =======================
+// Windows only lets the user change a default app, in Settings. So we ask, open FolderPad's page there,
+// and look again when the user comes back.
+type DefaultApp = { supported: boolean; is_default: boolean; own_page: boolean };
+const DEFAULT_ASK_AGAIN = 7 * 24 * 3600_000;
+let defaultOffered = false;   // at most once per run
+
+/** After a text file opens: offers to become the default app, unless it is already or the user said no. */
+async function offerDefaultApp() {
+  const answer = localStorage.getItem("defaultApp") ?? "";   // "never", or when the user said "Not Now"
+  if (defaultOffered || !isWin() || answer === "never" || Date.now() - Number(answer) < DEFAULT_ASK_AGAIN) return;
+  defaultOffered = true;
+  await sleep(1200);   // let the file show first
+  const s = await invoke<DefaultApp>("default_app_status").catch(() => null);
+  if (!s?.supported || s.is_default) return;
+  if (document.querySelector("dialog[open]")) { defaultOffered = false; return; }   // busy: try with the next file
+  const answered = ask("FolderPad", `Would you like to make it default for your text files?\n\n${defaultAppSteps(s)}`,
+    { ok: "Open Settings", cancel: "Not Now", alt: "Don't Ask Again" });
+  $("ask-cancel").focus();   // it appears unasked: a stray Enter should only put it off
+  const r = await answered;
+  if (r === "ok") await openDefaultApps();
+  else localStorage.setItem("defaultApp", r === ALT ? "never" : String(Date.now()));
+}
+
+const defaultAppSteps = (s: DefaultApp) => s.own_page
+  ? "Windows asks you to confirm this in Settings: click .txt, pick FolderPad, then Set default."
+  : "Windows asks you to confirm this in Settings: click “Choose default apps by file type”, find .txt and pick FolderPad.";
+
+/** File ▸ Make Default for Text Files… */
+async function chooseDefaultApp() {
+  const s = await invoke<DefaultApp>("default_app_status");
+  if (s.is_default) { await ask("Default text editor", "FolderPad is already the default for .txt files.", { noCancel: true }); return; }
+  if (await ask("Default text editor", defaultAppSteps(s), { ok: "Open Settings" }) !== null) await openDefaultApps();
+}
+
+async function openDefaultApps() {
+  try { await invoke("default_app_register"); await invoke("default_app_settings"); }
+  catch (e) { await ask("Default text editor", String(e), { noCancel: true }); return; }
+  // Confirm once the user is back from Settings. If nothing changed, stay quiet and ask again in a week.
+  localStorage.setItem("defaultApp", String(Date.now()));
+  removeEventListener("focus", confirmDefaultApp); addEventListener("focus", confirmDefaultApp);
+}
+async function confirmDefaultApp() {
+  const s = await invoke<DefaultApp>("default_app_status").catch(() => null);
+  if (!s?.is_default || document.querySelector("dialog[open]")) return;
+  removeEventListener("focus", confirmDefaultApp);
+  await ask("Default text editor", "FolderPad now opens your .txt files.", { noCancel: true });
+}
+
 // ======================= updates =======================
 // Help/FolderPad ▸ Check for Updates… asks GitHub (the latest release's latest.json) through the
 // updater plugin. With "Check for Updates Automatically" on, a quiet check runs at most once a day
@@ -1782,6 +1919,7 @@ async function checkForUpdates(quiet: boolean) {
     return;
   }
   if (quiet && localStorage.getItem("updateSkip") === u.version) return;
+  while (quiet && document.querySelector("dialog[open]")) await sleep(1000);   // don't replace a question that is on screen
   // The Build workflow's stock release text is for the web page, not for here.
   let notes = (u.notes ?? "").replace("See the assets below to download and install.", "").trim();
   if (notes.length > 500) notes = notes.slice(0, 500) + "…";
@@ -1840,6 +1978,7 @@ document.querySelector("#find-field kbd")!.textContent = key("⌘F");
   showEmpty(); renderRail(); showRail("home");
   invoke("build_menu", { languages: ed.languageNames }).then(() => { ed.reconfigure(); syncMenu(); });
   if (explorerMenuOn()) invoke("shell_integration", { on: true }).catch(() => {});
+  if (isWin()) invoke("default_app_register").catch(() => {});
   openPaths(await invoke<string[]>("take_open_paths"));
   setTimeout(autoCheckForUpdates, 8000);
   document.documentElement.dataset.theme = ed.isDark() ? "dark" : "light";

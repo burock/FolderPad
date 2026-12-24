@@ -1,7 +1,9 @@
 // Hex view: virtualized, so multi-GB files open instantly. Locked it is read-only; unlocked, typing
 // replaces bytes in place. Bytes are never inserted or removed, so the file keeps its size and saving
 // only has to write the bytes that changed.
-const ROW = 18, BYTES = 16, CHUNK = 64 * 1024;
+import { lineHeight } from "./editor";
+
+const BYTES = 16, CHUNK = 64 * 1024;
 
 type Pane = "hex" | "asc";
 /** A changed byte: what is on disk (-1 if we no longer know) and what replaces it. */
@@ -12,7 +14,9 @@ export type Patch = [offset: number, bytes: number[]];
 /** The unsaved byte changes of one tab, kept while other tabs are in front. */
 export class HexDoc {
   unlocked = false;
-  caret = 0; low = false; pane: Pane = "hex"; scroll = 0;
+  caret = 0; low = false; pane: Pane = "hex";
+  /** First row in view (a fraction when it is partly scrolled out). */
+  scroll = 0;
   edits = new Map<number, Edit>();
   private undone: Step[] = [];
   private done: Step[] = [];
@@ -64,6 +68,8 @@ export function patchesOf(edits: Map<number, Edit>): Patch[] {
 
 export type HexView = {
   redraw(): void; focus(): void;
+  /** Lay out again after the font changed, with the same row on top. */
+  refont(): void;
   /** Update what we hold of the file after `snap` was written to it. */
   written(snap: Map<number, Edit>): void;
 };
@@ -78,7 +84,10 @@ type Host = {
 export function mountHex(parent: HTMLElement, doc: HexDoc, host: Host): HexView {
   const total = host.size, rows = Math.ceil(total / BYTES), offW = Math.max(8, total.toString(16).length);
   const box = document.createElement("div"); box.id = "hex"; box.tabIndex = 0;
-  const spacer = document.createElement("div"); spacer.style.cssText = `height:${rows * ROW + 20}px;position:relative`;
+  const spacer = document.createElement("div"); spacer.style.position = "relative";
+  let ROW = 18;
+  const setRow = () => { ROW = lineHeight(1.44); box.style.setProperty("--row-h", ROW + "px"); spacer.style.height = rows * ROW + 20 + "px"; };
+  setRow();
   box.append(spacer); parent.replaceChildren(box);
   if (doc.caret >= total) { doc.caret = Math.max(0, total - 1); doc.low = false; }
   const cache = new Map<number, Uint8Array>(), pending = new Set<number>(), failed = new Set<number>();
@@ -178,12 +187,13 @@ export function mountHex(parent: HTMLElement, doc: HexDoc, host: Host): HexView 
     else return;
     e.preventDefault();
   };
-  box.onscroll = () => { doc.scroll = box.scrollTop; draw(); };
+  box.onscroll = () => { doc.scroll = box.scrollTop / ROW; draw(); };
   new ResizeObserver(draw).observe(box);
-  box.scrollTop = doc.scroll; draw();
+  box.scrollTop = doc.scroll * ROW; draw();
 
   return {
     redraw: draw,
+    refont: () => { const top = doc.scroll; setRow(); box.scrollTop = top * ROW; draw(); },
     focus: () => { if (total) moveTo(doc.caret, doc.low); box.focus({ preventScroll: true }); },
     written: snap => {
       writes++;
