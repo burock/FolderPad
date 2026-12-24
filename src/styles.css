@@ -302,6 +302,42 @@ body.autohide.peek #sidebar { transform:none; visibility:visible; transition:tra
 /* the file was changed or deleted by another program */
 .tab.ext .tn { font-style:italic; color:var(--warn, #c77c00); }
 
+/* previews of images, PDF and Office files (src/viewer) */
+.view { height:100%; display:flex; flex-direction:column; }
+.view-bar { display:flex; align-items:center; gap:6px; padding:6px 14px 6px 20px; border-bottom:1px solid var(--sep); font-size:12px; flex:none; white-space:nowrap; overflow:hidden; }
+.view-bar button { min-width:26px; height:24px; padding:0 8px; border-radius:6px; background:var(--seg); font-size:12px; }
+.view-bar button:hover { background:var(--hover); }
+.view-pct { width:42px; text-align:center; font-variant-numeric:tabular-nums; color:var(--t2); }
+.view-gap { width:10px; } .view-of { color:var(--t2); overflow:hidden; text-overflow:ellipsis; }
+.view-page { width:44px; height:24px; border:0; outline:0; border-radius:6px; background:var(--field); text-align:center; }
+.view-scroll { flex:1; min-height:0; overflow:auto; outline:0; position:relative; background:color-mix(in srgb, var(--win) 88%, #888); }
+.view-msg { height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:24px; text-align:center; color:var(--t2); font-size:13px; }
+.view-msg svg { color:#c7c7cc; } .view-msg p { margin:0; max-width:420px; -webkit-user-select:text; user-select:text; }
+.view-msg button { padding:5px 14px; border-radius:6px; background:var(--seg); font-size:12px; color:var(--t1); }
+
+.img-pad { min-width:100%; min-height:100%; width:max-content; padding:20px; display:flex; flex-direction:column; gap:16px; align-items:center; justify-content:center; }
+.img-pic { display:block; flex:none; background:repeating-conic-gradient(#d9d9dc 0 25%, #fff 0 50%) 0 0/16px 16px; box-shadow:0 1px 5px rgba(0,0,0,.25); }
+.img-pic.pixels { image-rendering:pixelated; }
+
+.pdf-wrap { flex:1; min-height:0; position:relative; }
+.pdf-view { position:absolute; inset:0; -webkit-user-select:text; user-select:text; cursor:auto; }
+.word-view { -webkit-user-select:text; user-select:text; cursor:auto; color-scheme:light; }
+.ppt-list { display:flex; flex-direction:column; align-items:center; gap:16px; padding:20px; width:max-content; min-width:100%; }
+.ppt-slide { background:#fff; box-shadow:0 1px 5px rgba(0,0,0,.3); flex:none; }
+.ppt-slide canvas { display:block; }
+.ppt-err { padding:20px; color:#6e6e73; }
+
+/* Excel colors assume white paper, so the sheet stays light in the dark theme too. */
+.xl-view { background:#fff; color:#1d1d1f; color-scheme:light; }
+.xl-inner { position:relative; min-width:100%; }
+.xl-cell { position:absolute; padding:0 4px; border-right:1px solid #e3e3e6; border-bottom:1px solid #e3e3e6; overflow:hidden; white-space:pre; font-variant-numeric:tabular-nums; }
+.xl-cell.val { background:#fff; -webkit-user-select:text; user-select:text; cursor:auto; }
+.xl-head { position:absolute; background:#f3f3f5; color:#6e6e73; text-align:center; border-right:1px solid #d5d5d9; border-bottom:1px solid #d5d5d9; font-size:.92em; }
+.xl-top { position:sticky; top:0; z-index:3; } .xl-side { position:sticky; left:0; z-index:2; }
+.xl-corner { position:sticky; left:0; background:#f3f3f5; border-right:1px solid #d5d5d9; border-bottom:1px solid #d5d5d9; z-index:1; }
+.xl-tabs { flex:none; display:flex; gap:2px; padding:4px 12px; border-top:1px solid var(--sep); overflow-x:auto; }
+.xl-tabs button { padding:3px 12px; border-radius:6px; font-size:12px; color:var(--t2); white-space:nowrap; flex:none; }
+.xl-tabs button:hover { background:var(--hover); } .xl-tabs button.on { background:var(--seg); color:var(--t1); font-weight:500; }
 /* font settings */
 #font-dialog { width:440px; }
 #font-dialog .fields { display:flex; gap:10px; }

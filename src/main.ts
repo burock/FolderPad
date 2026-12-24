@@ -9,6 +9,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion } from "@tauri-apps/api/app";
 import * as beautify from "./beautify";
 import * as md from "./markdown";
+import * as viewer from "./viewer";
 import * as hex from "./hex";
 import "./styles.css";
 
@@ -621,10 +622,12 @@ async function reveal(conn: string, path: string) {
 }
 
 // ======================= viewer & tabs =======================
-type Tab = { id: string; conn: string; name: string; path: string; info: Info; mode: "text" | "hex" | "grid" | "preview" | "split"; dirty: boolean;
+type Tab = { id: string; conn: string; name: string; path: string; info: Info; mode: "text" | "hex" | "grid" | "preview" | "split" | "view"; dirty: boolean;
   state?: EditorState; meta?: typeof ed.meta; grid?: grid.GridOpts; gridInfo?: string;
   /** A blank page that has never been saved: no path yet, Save asks where to put it. */
   untitled?: boolean;
+  /** Preview of an image, PDF or Office file ("view" mode): zoom, scroll position, sheet; and its status bar text. */
+  view?: viewer.ViewState; viewInfo?: string;
   /** Hex view: lock, caret and unsaved byte changes. While it has changes there is no unsaved text (`state`). */
   hex?: hex.HexDoc;
   /** The file on disk as we last read, saved or acknowledged it (see "files changed by other programs"). */
@@ -643,9 +646,13 @@ const isEditMode = (m: Tab["mode"]) => m === "text" || m === "split";
 const isMarkdown = (t: Tab) => md.MD_EXT.test(t.name) || (t === current ? ed.meta.syntax : t.meta?.syntax) === "Markdown";
 /** Markdown files open in the view last picked for one (Text, Split or Preview). */
 const mdMode = (): Tab["mode"] => { const m = localStorage.getItem("mdMode"); return m === "split" || m === "preview" ? m : "text"; };
+/** Images, PDF and Office files, which have a "view" mode. SVG is the one that is also text. */
+const isViewable = (t: Tab) => !t.untitled && viewer.kindOf(t.name) !== null;
+const isSvg = (t: Tab) => viewer.extOf(t.name) === "svg";
 let gridView: ReturnType<typeof grid.mountGrid> | null = null;
 let preview: md.Preview | null = null, previewTimer = 0;
-function dropPreview() { clearTimeout(previewTimer); preview?.dispose(); preview = null; }
+let fileView: viewer.Viewer | null = null;
+function dropPreview() { clearTimeout(previewTimer); preview?.dispose(); preview = null; fileView?.dispose(); fileView = null; }
 /** Re-render the side-by-side preview shortly after typing stops. */
 function schedulePreview() {
   clearTimeout(previewTimer);
@@ -728,7 +735,7 @@ function updateStatusBar() {
   const left = $("st-left"); left.textContent = "";
   if (!current) { $("st-pos").textContent = $("st-enc").textContent = $("st-eol").textContent = ""; return; }
   if (current.conn !== "local") { left.append(el("span", "dot6"), document.createTextNode(`Connected to ${connLabel(current.conn)} · `)); }
-  const txt = current.mode === "hex" ? hexStatus(current) : current.mode === "grid" ? current.gridInfo ?? "Table" : current.mode === "preview" ? "Markdown preview" : ed.meta.syntax === "None" ? "Plain text" : ed.meta.syntax;
+  const txt = current.mode === "hex" ? hexStatus(current) : current.mode === "grid" ? current.gridInfo ?? "Table" : current.mode === "preview" ? "Markdown preview" : current.mode === "view" ? current.viewInfo ?? "Preview" : ed.meta.syntax === "None" ? "Plain text" : ed.meta.syntax;
   left.append(document.createTextNode(txt));
   if (isEditMode(current.mode)) {
     $("st-pos").textContent = `Ln ${cursor.line}, Col ${cursor.col}`;
@@ -764,13 +771,16 @@ async function activate(t: Tab) {
   handlePending();
 }
 
+/** Previewable files open in the preview; SVG in whichever of Text and Preview was last picked for one. */
+const opensInView = (name: string) => viewer.kindOf(name) !== null && !(viewer.extOf(name) === "svg" && localStorage.getItem("svgMode") === "text");
+
 async function openFile(connKey: string, path: string, name: string) {
   const ex = tabs.find(t => t.conn === connKey && t.path === path);
   if (ex) { addRecent(connKey, path, name); await activate(ex); return; }
   try {
     const id = await ensureConn(connKey);
     const info = await invoke<Info>("file_info", { id, path });
-    const t: Tab = { id, conn: connKey, name, path, info, mode: info.binary || info.size > TEXT_LIMIT ? "hex" : GRID_EXT.test(name) ? "grid" : md.MD_EXT.test(name) ? mdMode() : "text", dirty: false };
+    const t: Tab = { id, conn: connKey, name, path, info, mode: opensInView(name) && info.size ? "view" : info.binary || info.size > TEXT_LIMIT ? "hex" : GRID_EXT.test(name) ? "grid" : md.MD_EXT.test(name) ? mdMode() : "text", dirty: false };
     addRecent(connKey, path, name);
     if (t.mode === "hex") void stampTab(t);   // text views stamp when they read the file (render)
     stash(); tabs.push(t); current = t; resetFind(); $("info-pop").hidden = true;
@@ -857,6 +867,7 @@ async function render() {
   syncSeg(); syncHexLock();
   renderCrumbs();
   dropPreview();
+  if (c.mode === "view") { await renderView(c); return; }
   if (c.mode === "grid" || c.mode === "preview") {
     ed.destroy(); $("replace-bar").hidden = true;
     let text: string;
@@ -905,6 +916,38 @@ async function render() {
   syncMenu(); updateStatusBar();
 }
 
+/** Shows the preview of an image, PDF or Office file, or says why there is none. */
+async function renderView(c: Tab) {
+  ed.destroy(); $("replace-bar").hidden = true;
+  content.textContent = "";
+  const loading = el("div", "view-msg"); loading.textContent = "Loading preview…"; content.append(loading);
+  c.viewInfo = undefined; syncMenu(); updateStatusBar();
+  const alive = () => current === c && c.mode === "view" && loading.isConnected;
+  try {
+    await Promise.all([stampTab(c), refreshInfo(c)]);   // the size may have changed since: saved text or bytes
+    if (!alive()) return;
+    const text = c.dirty ? tabText(c) ?? undefined : undefined;
+    const v = await viewer.mount(content, {
+      name: c.name, size: c.info.size, state: c.view ??= {}, text,
+      read: (offset, len) => invoke<ArrayBuffer>("read_chunk", { id: c.id, path: c.path, offset, len }),
+      openUrl: mdHost(c).openUrl,
+      askPassword: retry => ask(retry ? "Wrong password" : "Password needed", `“${c.name}” is protected. Enter its password to open it.`, { input: true, secret: true, ok: "Open" }),
+      onStatus: s => { c.viewInfo = s; if (current === c) updateStatusBar(); },
+    }, alive);
+    if (!v) return;
+    if (!alive()) { v.dispose(); return; }
+    loading.remove(); fileView = v;
+  } catch (e) {
+    if (!alive()) return;
+    if (!(e instanceof viewer.PreviewError)) console.error(e);
+    const box = el("div", "view-msg", icon("file", 40, 1.2)), p = el("p"), b = el("button");
+    p.textContent = e instanceof viewer.PreviewError ? e.message : `This file can't be previewed.\n${e instanceof Error ? e.message : e}`;
+    const text = !c.info.binary && c.info.size <= TEXT_LIMIT;
+    b.textContent = text ? "Show as text" : "Show as hex"; b.onclick = () => setMode(text ? "text" : "hex");
+    box.append(p, b); content.replaceChildren(box);
+  }
+}
+
 /** Clears the content area and returns where the editor goes: all of it, or the left half in Split. */
 function editorHost(c: Tab): HTMLElement {
   content.textContent = "";
@@ -949,22 +992,34 @@ function syncSeg() {
   segSplit.classList.toggle("on", c.mode === "split"); segPreview.classList.toggle("on", c.mode === "preview");
   segText.disabled = c.info.size > TEXT_LIMIT;
   segGrid.hidden = !textOk || mdOk;
-  segSplit.hidden = segPreview.hidden = !mdOk;
+  segSplit.hidden = !mdOk; segPreview.hidden = !mdOk && !isViewable(c);
+  if (isViewable(c)) { segText.hidden = c.info.binary; segGrid.hidden = true; if (c.mode === "view") segPreview.classList.add("on"); }
+  else segText.hidden = false;
+  segPreview.title = `${isViewable(c) ? "Preview" : "Rendered Markdown"} (${key("⇧⌘V")})`;
 }
 
 function setMode(m: Tab["mode"]): Promise<unknown> | undefined {
-  const text = m !== "hex";
+  const text = m !== "hex" && m !== "view";
+  if (m === "view" && !(current && isViewable(current))) return;
   if (!current || current.mode === m || (text && current.info.size > TEXT_LIMIT) || (text && m !== "text" && current.info.binary) || (m === "hex" && current.untitled)) return;
   if ((m === "split" || m === "preview") && !isMarkdown(current)) return;
   if (current.hex?.edits.size) return leaveHex(current, m);
   if (isEditMode(m) || m === "preview") { if (isMarkdown(current)) localStorage.setItem("mdMode", m); }
+  if (isSvg(current) && (m === "text" || m === "view")) localStorage.setItem("svgMode", m);
   stash(); current.mode = m;
   return render().catch(e => (content.textContent = String(e)));
 }
 segText.onclick = () => setMode("text"); segHex.onclick = () => setMode("hex"); segGrid.onclick = () => setMode("grid");
-segSplit.onclick = () => setMode("split"); segPreview.onclick = () => setMode("preview");
-/** ⇧⌘V: Markdown preview on / off. */
-function togglePreview() { if (current && isMarkdown(current)) setMode(current.mode === "preview" ? "text" : "preview"); }
+segSplit.onclick = () => setMode("split"); segPreview.onclick = () => setMode(current && isViewable(current) ? "view" : "preview");
+/** What to show instead of the preview or the hex view: text when the file is text. */
+const plainMode = (t: Tab): Tab["mode"] => (t.info.binary || t.info.size > TEXT_LIMIT ? "hex" : "text");
+/** ⇧⌘H: hex on / off. Leaving it returns to the preview for files that have one and aren't text. */
+const toggleHex = () => { if (current) setMode(current.mode !== "hex" ? "hex" : isViewable(current) && current.info.binary ? "view" : "text"); };
+/** ⇧⌘V: preview on / off. */
+function togglePreview() {
+  if (current && isViewable(current)) setMode(current.mode === "view" ? plainMode(current) : "view");
+  else if (current && isMarkdown(current)) setMode(current.mode === "preview" ? "text" : "preview");
+}
 
 /** The tab's text with its own line endings, from the live editor or the stashed one; null for hex/unread tabs. */
 function tabText(t: Tab): string | null {
@@ -1001,7 +1056,7 @@ async function save() {
 saveBtn.onclick = save;
 
 async function saveAs() {
-  if (!current || current.mode === "hex") return;
+  if (!current || current.mode === "hex" || (current.mode === "view" && !isSvg(current))) return;
   const c = current;
   let text = tabText(c) ?? (c.untitled ? "" : null);
   if (text === null) {   // opened in grid view and never edited: save the file's text as read
@@ -1153,7 +1208,7 @@ async function reloadTab(t: Tab, s: Stamp) {
       setDirty(false); syncMenu(); updateStatusBar();
     } else {
       t.state = undefined; t.dirty = false; t.hex?.discard();
-      if (!textOk && t.mode !== "hex") t.mode = "hex";
+      if (!textOk && t.mode !== "hex" && t.mode !== "view") t.mode = "hex";
       if (t === current) { setDirty(false); await render(); }
     }
   } catch (e) { await ask("Reload failed", String(e)); }
@@ -1415,7 +1470,7 @@ async function pickHit(i: number, h: Hit) {
   hitRows[hitSel]?.classList.remove("sel"); hitSel = i; hitRows[i].classList.add("sel"); hitRows[i].scrollIntoView({ block: "nearest" });
   if (!scope) return;
   if (!(current && current.conn === scope.conn && current.path === h.path)) await openFile(scope.conn, h.path, h.name);
-  if (current?.path === h.path && current.mode === "preview") await setMode("text");
+  if (current?.path === h.path && (current.mode === "preview" || (current.mode === "view" && isSvg(current)))) await setMode("text");
   if (current?.path === h.path && isEditMode(current.mode)) ed.goToLine(h.line);
 }
 fifQ.oninput = () => { clearTimeout(debounce); debounce = window.setTimeout(runSearch, 250); };
@@ -1487,9 +1542,10 @@ function palRefresh() {
     if (current && isEditMode(current.mode)) acts.push({ kind: "action", label: "Beautify (format SQL, JSON, XML…)", shortcut: isMac ? "⌥⇧F" : "Shift+Alt+F", run: () => runBeautify() });
     if (current && !current.untitled) {
       acts.push({ kind: "action", label: "Reveal in sidebar", run: () => { showSidebar(); reveal(current!.conn, current!.path); } });
-      acts.push({ kind: "action", label: current.mode === "hex" ? "Show as text" : "Show as hex", shortcut: key("⇧⌘H"), run: () => setMode(current!.mode === "hex" ? "text" : "hex") });
+      acts.push({ kind: "action", label: current.mode !== "hex" ? "Show as hex" : isViewable(current) && current.info.binary ? "Show preview" : "Show as text", shortcut: key("⇧⌘H"), run: toggleHex });
       if (current.mode === "hex") acts.push({ kind: "action", label: current.hex?.unlocked ? "Lock hex editing" : "Unlock hex editing", run: () => toggleHexLock() });
-      if (!current.info.binary && current.info.size <= TEXT_LIMIT) acts.push({ kind: "action", label: current.mode === "grid" ? "Show as text" : "Show as table (CSV / fixed width)", run: () => setMode(current!.mode === "grid" ? "text" : "grid") });
+      if (isViewable(current) && !current.info.binary) acts.push({ kind: "action", label: current.mode === "view" ? "Show as text" : "Show preview", shortcut: key("⇧⌘V"), run: togglePreview });
+      if (!current.info.binary && current.info.size <= TEXT_LIMIT && !isViewable(current)) acts.push({ kind: "action", label: current.mode === "grid" ? "Show as text" : "Show as table (CSV / fixed width)", run: () => setMode(current!.mode === "grid" ? "text" : "grid") });
       acts.push({ kind: "action", label: "File info", shortcut: key("⌘I"), run: toggleInfo });
     }
     if (current && isMarkdown(current) && !current.info.binary && current.info.size <= TEXT_LIMIT) {
@@ -1576,6 +1632,7 @@ async function onMenu(id: string) {
     return;
   }
   if (kind === "extchange") { setExtMode(val as ExtMode); syncMenu(); return; }
+  if (fileView && ["font:bigger", "font:smaller", "font:reset"].includes(id)) { fileView.zoom(val === "bigger" ? 1 : val === "smaller" ? -1 : 0); return; }
   if (id === "beautify") { once("beautify", runBeautify); return; }
   if (id === "default-app") { once("default-app", chooseDefaultApp); return; }
   if (id === "explorer-menu") { await setExplorerMenu(!explorerMenuOn()); syncMenu(); return; }
@@ -1664,8 +1721,8 @@ addEventListener("keydown", e => {
   else if (k === "p") { e.preventDefault(); openPalette(true); }
   else if (k === "f" && e.shiftKey) { e.preventDefault(); openSearch(); }
   else if (k === "i") { e.preventDefault(); toggleInfo(); }
-  else if (k === "h" && e.shiftKey) { e.preventDefault(); if (current) setMode(current.mode === "hex" ? "text" : "hex"); }
-  else if (k === "v" && e.shiftKey && !e.altKey && current && isMarkdown(current)) { e.preventDefault(); togglePreview(); }
+  else if (k === "h" && e.shiftKey) { e.preventDefault(); toggleHex(); }
+  else if (k === "v" && e.shiftKey && !e.altKey && current && (isMarkdown(current) || isViewable(current))) { e.preventDefault(); togglePreview(); }
 });
 
 // ======================= add-connection dialog =======================

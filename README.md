@@ -5,6 +5,7 @@ A small, native-feeling file browser and editor for **local folders and SFTP ser
 - **Sidebar rail**: Favorites, your home folder, the whole computer, and any number of SFTP connections
 - **Text files** open in a CodeMirror editor with syntax highlighting, find/replace, tabs, encodings and line-ending control (Format menu)
 - **Binary files** open in a virtualized hex view, so multi-GB files open instantly. **Unlock** in the toolbar lets you edit: type hex digits, or press Tab (or click) to type in the text column. Bytes are replaced in place, never inserted or removed, and Save writes only the changed ones. ⌘Z / Ctrl+Z undoes; **Lock** makes it read-only again
+- **Previews** for images (PNG, JPEG, GIF, WebP, AVIF, BMP, ICO, SVG, TIFF; HEIC where the system can show it), **PDF**, **Word** (`.docx`), **Excel** (`.xlsx`) and **PowerPoint** (`.pptx`), locally and over SFTP. They are read-only. PDFs are drawn as they are; the Office previews are simplified: Word pages can break in other places, Excel shows values as last saved without charts or pictures, and PowerPoint has no animations. Old `.doc`/`.xls`/`.ppt` and password-protected Office files are not covered. ⇧⌘V / Ctrl+Shift+V switches the preview off and on, Hex still shows the bytes
 - **CSV / TSV / fixed-width files** open in a read-only **Grid** view: the delimiter (comma, semicolon, tab, pipe or any character) is detected, fixed-width columns are found from the space gaps and can be adjusted by clicking a ruler; numbers are right-aligned. Edit in the Text view.
 - **File ▸ Save / Save As…**, a resizable sidebar (drag its edge, double-click to reset) and a **Refresh** button (⌘R / Ctrl+R, F5)
 - **Open with FolderPad**: on Windows, right-click a file, folder or folder background in Explorer (on Windows 11 under *Show more options*; turn it off in the File menu). On macOS, FolderPad is listed in Finder's *Open With* menu, and you can drop files/folders on its Dock icon. Also `folderpad <path>` from a terminal.
@@ -72,6 +73,7 @@ Platform notes:
 | `src/main.ts` | UI: rail, sidebar tree, tabs, palette, find in files |
 | `src/editor.ts` | CodeMirror setup, themes, per-file settings |
 | `src/grid.ts` | CSV / fixed-width parsing and the Grid view |
+| `src/viewer/` | Previews of images, PDF, Word, Excel and PowerPoint, one module per format |
 | `src-tauri/src/provider.rs` | `Provider` trait with `Local` and `Sftp` implementations (add FTP/S3/WebDAV here) |
 | `src-tauri/src/lib.rs` | Tauri commands, native menu, search, keychain access |
 | `src-tauri/src/shell.rs` | Windows Explorer "Open with FolderPad" registry entries |
