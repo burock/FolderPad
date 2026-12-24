@@ -39,7 +39,7 @@
         <header id="toolbar" data-tauri-drag-region>
           <button id="show-side" class="icon-btn" title="Show folders pane" hidden></button>
           <div id="crumbs" data-tauri-drag-region></div>
-          <label id="find-field" hidden><span id="find-ic"></span><input id="find-q" placeholder="Find in file" spellcheck="false" /><span id="find-count"></span><kbd>⌘F</kbd></label>
+          <label id="find-field" hidden><span id="find-ic"></span><input id="find-q" placeholder="Find in file" spellcheck="false" /><span id="find-count"></span><kbd>⌘F</kbd><span id="find-nav"><button type="button" id="find-prev" title="Previous match" disabled></button><button type="button" id="find-next" title="Next match" disabled></button></span></label>
           <div id="seg" hidden><button id="seg-text">Text</button><button id="seg-hex">Hex</button><button id="seg-grid" title="Table view for CSV, TSV and fixed-width files">Grid</button><button id="seg-split" title="Markdown and its preview side by side" hidden>Split</button><button id="seg-preview" title="Rendered Markdown (⇧⌘V)" hidden>Preview</button></div>
           <button id="beautify" class="icon-btn lg" title="Beautify" hidden></button>
           <button id="info" class="icon-btn lg" title="File info (⌘I)" hidden></button>
@@ -63,6 +63,7 @@
       </div>
     </div>
     <div id="ctx" hidden></div>
+    <div id="drop-hint" hidden><div>Drop to open</div></div>
 
     <dialog id="update-dialog">
       <h3>Updating FolderPad</h3>

@@ -417,10 +417,14 @@ const ckey = (conn: string, path: string) => conn + "\0" + path;
 /** Folders the user has open in the tree, so Refresh can re-open them. */
 const expanded = new Set<string>();
 
+const rowPad = (depth: number) => 6 + depth * 16;
+/** Left edge of the names in rows at `depth`: past the chevron (10px), the icon (15px) and their gaps (5px each). */
+const nameLeft = (depth: number) => rowPad(depth) + 35;
+
 function makeRow(e: { name: string; path: string; is_dir: boolean }, connKey: string, depth: number) {
   const wrap = el("div");
   const row = el("div", "trow");
-  row.style.paddingLeft = 6 + depth * 16 + "px";
+  row.style.paddingLeft = rowPad(depth) + "px";
   const chev = el("span", "chev" + (e.is_dir ? "" : " none"), icon("chevron", 10, 3));
   const ico = el("span", e.is_dir ? "ico-folder" : "ico-file", icon(e.is_dir ? "folder" : "file", 15, 1.6));
   const name = el("span", "name"); name.textContent = e.name;
@@ -477,12 +481,14 @@ const refreshDir = async (conn: string, path: string) => { const d = dirBoxes.ge
 async function mountDir(parent: HTMLElement, connKey: string, path: string, depth: number) {
   dirBoxes.set(ckey(connKey, path), { box: parent, depth });
   parent.textContent = "";
+  // Messages about a folder in the tree line up with its name; the top folder has no row of its own.
+  const note = (cls: string, text: string) => { const n = el("div", cls); n.textContent = text; if (depth) n.style.paddingLeft = nameLeft(depth - 1) + "px"; parent.append(n); };
   try {
     const id = await ensureConn(connKey);
     const entries = await invoke<Entry[]>("list_dir", { id, path });
     for (const e of entries) parent.append(makeRow(e, connKey, depth).wrap);
-    if (!entries.length) parent.append(el("div", "hint", "Empty folder"));
-  } catch (err) { parent.append(el("div", "err", String(err))); }
+    if (!entries.length) note("hint", "Empty folder");
+  } catch (err) { note("err", String(err)); }
 }
 
 // ---- create / rename / delete ----
@@ -739,7 +745,7 @@ function stash() {
   if (current && isEditMode(current.mode) && ed.view) { current.state = ed.view.state; current.meta = { ...ed.meta }; }
   else if (current) current.meta = { ...ed.meta };   // grid/hex: keep the encoding and line endings with the tab
 }
-function resetFind() { findQ.value = ""; $("find-count").textContent = ""; $("find-field").classList.remove("has"); }
+function resetFind() { findQ.value = ""; $("find-count").textContent = ""; syncFindField(); }
 
 async function activate(t: Tab) {
   if (current === t) return;
@@ -1167,17 +1173,27 @@ function renderHex(c: NonNullable<typeof current>) {
 }
 
 // ======================= find in this file =======================
+const findPrev = $<HTMLButtonElement>("find-prev"), findNext = $<HTMLButtonElement>("find-next");
+findPrev.innerHTML = icon("chevron-up", 14, 2.2); findNext.innerHTML = icon("chevron-down", 14, 2.2);
+function syncFindField() {
+  $("find-field").classList.toggle("has", !!findQ.value);
+  findPrev.disabled = findNext.disabled = !findQ.value;
+}
+function stepFind(dir: "next" | "prev") { ed.find[dir](); updateFindCount(); }
 function updateFindCount() {
   const { count, index } = ed.matchStats();
   $("find-count").textContent = findQ.value ? (count ? `${index}/${count}` : "0") : "";
-  $("find-field").classList.toggle("has", !!findQ.value);
+  syncFindField();
 }
 const pushQuery = () => { ed.setQuery(findQ.value, $<HTMLInputElement>("repl-q").value); updateFindCount(); };
 findQ.oninput = pushQuery;
 findQ.onkeydown = e => {
-  if (e.key === "Enter") { e.preventDefault(); e.shiftKey ? ed.find.prev() : ed.find.next(); updateFindCount(); }
+  if (e.key === "Enter") { e.preventDefault(); stepFind(e.shiftKey ? "prev" : "next"); }
   else if (e.key === "Escape") { findQ.value = ""; ed.clearQuery(); updateFindCount(); ed.view?.focus(); }
 };
+$("find-nav").onmousedown = e => e.preventDefault();   // keep the focus (and caret) where it is
+findPrev.onclick = () => stepFind("prev");
+findNext.onclick = () => stepFind("next");
 function focusFind() { if (!current || !isEditMode(current.mode)) return; findQ.focus(); findQ.select(); }
 $("repl-q").oninput = pushQuery;
 $("repl-one").onclick = () => { ed.find.replaceOne(); updateFindCount(); };
@@ -1454,7 +1470,7 @@ async function onMenu(id: string) {
   if (id === "explorer-menu") { await setExplorerMenu(!explorerMenuOn()); syncMenu(); return; }
   if (kind === "find") {
     if (val === "open") focusFind(); else if (val === "replace") showReplace();
-    else if (val === "next") { ed.find.next(); updateFindCount(); } else if (val === "prev") { ed.find.prev(); updateFindCount(); } else if (val === "goto") ed.find.goto();
+    else if (val === "next" || val === "prev") stepFind(val); else if (val === "goto") ed.find.goto();
     return;
   }
   switch (kind) {
@@ -1580,8 +1596,8 @@ $("refresh-btn").onclick = () => refreshView();
 }
 
 // ======================= "Open with FolderPad" =======================
-/** Opens a file or folder handed to us by the OS (command line, Explorer/Finder "Open with"). */
-async function openPath(path: string) {
+/** Opens a file or folder handed to us by the OS (command line, Explorer/Finder "Open with", a drop on the window). */
+async function openPath(path: string, show = true) {
   const st = await invoke<{ is_dir: boolean }>("file_stat", { id: "local", path }).catch(() => null);
   if (!st) return;
   if (st.is_dir) {
@@ -1590,11 +1606,26 @@ async function openPath(path: string) {
     if (c) { await c.expand(); lastSel = { conn: "local", path, is_dir: true }; }
   } else {
     await openFile("local", path, baseName(path));
-    reveal("local", path);
+    if (show) reveal("local", path);
   }
 }
-const openPaths = async (paths: string[]) => { for (const p of paths) await openPath(p); };
+/** With several files, only the last one (the tab left in front) is shown in the sidebar. */
+const openPaths = async (paths: string[]) => { for (const [i, p] of paths.entries()) await openPath(p, i === paths.length - 1); };
 listen<string[]>("open-paths", e => openPaths(e.payload));
+
+// Files and folders dropped on the window. Tauri reports these itself, with full paths; the page's own drop
+// events have none. Dragged text comes without paths. A dialog waits for its answer first.
+const dropHint = $("drop-hint");
+const modalOpen = () => !!document.querySelector("dialog[open]");
+getCurrentWindow().onDragDropEvent(({ payload: d }) => {
+  if (d.type === "enter") dropHint.hidden = !d.paths.length || modalOpen();
+  else if (d.type === "leave") dropHint.hidden = true;
+  else if (d.type === "drop") {
+    dropHint.hidden = true;
+    if (!d.paths.length || modalOpen()) return;
+    closePalette(); openPaths(d.paths);
+  }
+}).catch(() => {});
 
 // Windows: the Explorer right-click entry lives in the user's registry; we (re)write it at startup so it
 // follows the app if it moves, and the File menu can turn it off.
@@ -1682,6 +1713,7 @@ getCurrentWindow().onCloseRequested(async ev => {
 beautifyBtn.title = `Beautify: format SQL, JSON, XML, HTML… (${isMac ? "⌥⇧F" : "Shift+Alt+F"})`; upBtn.title = "Parent folder";
 $("fif-btn").title = `Find in files (${key("⇧⌘F")})`; $("collapse-btn").title = `Hide folders pane (${key("⌘B")})`;
 $("show-side").title = `Show folders pane (${key("⌘B")})`; $("refresh-btn").title = `Refresh (${key("⌘R")})`; infoBtn.title = `File info (${key("⌘I")})`;
+findPrev.title = `Previous match (${isMac ? "⇧↩" : "Shift+Enter"})`; findNext.title = `Next match (${isMac ? "↩" : "Enter"})`;
 document.querySelector("#find-field kbd")!.textContent = key("⌘F");
 (async () => {
   homePath = await homeOf("local");
