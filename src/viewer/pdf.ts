@@ -40,7 +40,7 @@ export async function mountPdf(parent: HTMLElement, src: Source, alive: () => bo
   }
   if (!alive()) { void doc.loadingTask.destroy().finally(stop); return null; }
 
-  const root = el("div", "view"), wrap = el("div", "pdf-wrap"), box = el("div", "view-scroll pdf-view"), pages = el("div", "pdfViewer");
+  const root = el("div", "file-view"), wrap = el("div", "pdf-wrap"), box = el("div", "view-scroll pdf-view"), pages = el("div", "pdfViewer");
   box.tabIndex = -1; box.append(pages); wrap.append(box);
   let pdf: PDFViewerType;
   const setScale = (z: number | "fit") => { pdf.currentScaleValue = z === "fit" ? "page-width" : String(z); };

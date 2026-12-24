@@ -28,7 +28,7 @@ export async function mountWord(parent: HTMLElement, src: Source, data: Uint8Arr
   const texts = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
   while (texts.nextNode()) { const n = texts.currentNode as Text, g = glyphs(n.data); if (g !== n.data) n.data = g; }
 
-  const root = el("div", "view"), box = el("div", "view-scroll word-view");
+  const root = el("div", "file-view"), box = el("div", "view-scroll word-view");
   box.tabIndex = -1;
   let shown = 1;
   const viewer: Viewer = {
