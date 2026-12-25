@@ -162,8 +162,8 @@ button { font:inherit; color:inherit; background:none; border:0; cursor:default;
 .pal-row.on { background:var(--accent); color:#fff; } .pal-row.on .sub { color:rgba(255,255,255,.78); }
 .pal-head { font-size:11px; color:var(--t3); padding:6px 10px 2px; }
 
-#ctx { position:fixed; z-index:60; background:var(--pop-bg); border-radius:8px; box-shadow:var(--pal-shadow); padding:4px; min-width:170px; }
-#ctx div { padding:5px 10px; border-radius:5px; font-size:13px; } #ctx div:hover { background:var(--accent); color:#fff; }
+#ctx { position:fixed; z-index:60; background:var(--pop-bg); border-radius:8px; box-shadow:var(--pal-shadow); padding:4px; min-width:170px; max-width:calc(100vw - 12px); max-height:calc(100vh - 12px); overflow-y:auto; }
+#ctx div { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:5px 10px; border-radius:5px; font-size:13px; } #ctx div:hover { background:var(--accent); color:#fff; }
 
 /* a file is being dragged over the window */
 #drop-hint { position:fixed; inset:0; z-index:70; display:grid; place-items:center; pointer-events:none; background:rgba(0,122,255,.1); box-shadow:inset 0 0 0 3px var(--accent); }
