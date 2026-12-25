@@ -1,5 +1,6 @@
 mod fonts;
 mod netdrives;
+mod open_with;
 mod provider;
 mod shell;
 mod default_app;
@@ -583,6 +584,20 @@ fn default_app_settings() -> Result<(), String> {
     default_app::open_settings()
 }
 
+/// The app the system opens this local file with, for the "Open in …" label.
+#[tauri::command(async)]
+fn default_app_for(path: String) -> open_with::DefaultApp {
+    open_with::default_app(std::path::Path::new(&path))
+}
+
+/// Opens a local file in its default app. Not async, like `default_app_settings`.
+#[tauri::command]
+fn open_in_default_app(path: String) -> Result<(), String> {
+    let p = std::path::Path::new(&path);
+    if !p.is_absolute() || !p.exists() { return Err("The file no longer exists.".into()); }
+    open_with::open(p)
+}
+
 /// True for a mapped network drive or a \\server\share path (Windows); they have no Recycle Bin.
 #[tauri::command(async)]
 fn local_is_network(path: String) -> bool {
@@ -616,7 +631,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_url, mono_fonts,
             connect_sftp, disconnect, home_dir, list_dir, file_info, read_chunk, read_text, write_text, write_patches, build_menu, set_menu_checks, file_stat, file_hash, secret_set, secret_get, secret_delete, list_files, search_files, cancel_search, fs_create, fs_rename, fs_delete,
-            take_open_paths, shell_integration, default_app_register, default_app_status, default_app_settings, local_is_network, update_check, update_install, restart_app
+            take_open_paths, shell_integration, default_app_register, default_app_status, default_app_settings, default_app_for, open_in_default_app, local_is_network, update_check, update_install, restart_app
         ])
         .build(context)
         .expect("error while running tauri application")

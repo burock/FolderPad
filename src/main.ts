@@ -447,9 +447,10 @@ function makeRow(e: { name: string; path: string; is_dir: boolean }, connKey: st
   };
   const rename = () => startRename(row, name, e, connKey);
   renameFns.set(row, rename);
-  row.oncontextmenu = ev => {
+  row.oncontextmenu = async ev => {
     ev.preventDefault(); select(row); lastSel = { conn: connKey, path: e.path, is_dir: e.is_dir };
     const items: [string, () => void][] = [];
+    if (!e.is_dir) items.push(...await openInItems(connKey, e));
     if (e.is_dir) items.push(["Open here", () => navigate(railFor(connKey, e.path), e.path)], ["New File…", () => createItem(connKey, e.path, false)], ["New Folder…", () => createItem(connKey, e.path, true)], ["Find in folder…", () => openSearch({ conn: connKey, path: e.path })]);
     items.push(["Rename", rename], [connKey === "local" ? "Move to Trash" : "Delete…", () => deleteItem(connKey, e)]);
     showCtx(ev, items);
@@ -692,9 +693,9 @@ function renderTabs() {
     d.append(n, x);
     d.onmousedown = ev => { if (ev.button === 1) { ev.preventDefault(); closeTab(t); } };
     d.onclick = () => activate(t);
-    d.oncontextmenu = ev => {
+    d.oncontextmenu = async ev => {
       ev.preventDefault();
-      const items: [string, () => void][] = [["Close", () => closeTab(t)], ["Close All", () => closeTabs([...tabs])]];
+      const items: [string, () => void][] = [...(t.untitled ? [] : await openInItems(t.conn, t)), ["Close", () => closeTab(t)], ["Close All", () => closeTabs([...tabs])]];
       if (tabs.length > 1) items.push(["Close All But This", () => closeTabs(tabs.filter(x => x !== t), t)]);
       showCtx(ev, items);
     };
@@ -1541,6 +1542,7 @@ function palRefresh() {
     if (!isVirtual(rail)) acts.push({ kind: "action", label: "Go to folder…", shortcut: key("⇧⌘L"), run: () => focusPathBar() });
     if (current && isEditMode(current.mode)) acts.push({ kind: "action", label: "Beautify (format SQL, JSON, XML…)", shortcut: isMac ? "⌥⇧F" : "Shift+Alt+F", run: () => runBeautify() });
     if (current && !current.untitled) {
+      if (current.conn === "local") { const c = current; acts.push({ kind: "action", label: "Open in default app", run: () => openInDefaultApp(c) }); }
       acts.push({ kind: "action", label: "Reveal in sidebar", run: () => { showSidebar(); reveal(current!.conn, current!.path); } });
       acts.push({ kind: "action", label: current.mode !== "hex" ? "Show as hex" : isViewable(current) && current.info.binary ? "Show preview" : "Show as text", shortcut: key("⇧⌘H"), run: toggleHex });
       if (current.mode === "hex") acts.push({ kind: "action", label: current.hex?.unlocked ? "Lock hex editing" : "Unlock hex editing", run: () => toggleHexLock() });
@@ -1842,6 +1844,39 @@ async function setExplorerMenu(on: boolean) {
   localStorage.setItem("explorerMenu", on ? "on" : "off");
   try { await invoke("shell_integration", { on }); }
   catch (e) { await ask("Explorer menu", String(e)); }
+}
+
+// ======================= open a file in its default app =======================
+type AppInfo = { name: string | null; is_self: boolean; runs: boolean };
+const appFor = (path: string) => invoke<AppInfo>("default_app_for", { path }).catch(() => null);
+
+/** The "Open in Excel" menu item. None for SFTP files (other programs can't reach them) or when FolderPad is the default. */
+async function openInItems(conn: string, f: { name: string; path: string }): Promise<[string, () => void][]> {
+  if (conn !== "local") return [];
+  // The menu shouldn't wait for a slow answer: then it shows without the app's name.
+  const app = await Promise.race([appFor(f.path), sleep(250).then(() => null)]);
+  return app?.is_self ? [] : [[`Open in ${app?.name ?? "Default App"}`, () => openInDefaultApp(f)]];
+}
+
+async function openInDefaultApp(f: { name: string; path: string }) {
+  const app = await appFor(f.path);
+  if (app?.is_self) { await ask("Open in default app", `FolderPad is the default app for “${f.name}”.`, { noCancel: true }); return; }
+  if (app?.runs && await ask("Open in default app", `“${f.name}” is a program or script. Opening it can run it.`, { ok: "Open" }) === null) return;
+  // The other app reads the file from disk, so it wouldn't see unsaved changes.
+  const t = tabs.find(t => t.conn === "local" && t.path === f.path);
+  if (t?.dirty) {
+    const answered = ask("Unsaved changes", `“${t.name}” has changes that aren't saved yet. ${app?.name ?? "The other app"} would open the last saved version.`, { ok: "Save and Open", alt: "Open Anyway" });
+    $("ask-ok").focus();   // Enter saves, rather than opening the old version
+    const r = await answered;
+    if (r === null) return;
+    if (r !== ALT) {
+      if (current !== t) await activate(t);
+      await save();
+      if (t.dirty) return;   // the save was cancelled or failed
+    }
+  }
+  try { await invoke("open_in_default_app", { path: f.path }); }
+  catch (e) { await ask(`Couldn't open “${f.name}”`, String(e), { noCancel: true }); }
 }
 
 // ======================= default app for text files (Windows) =======================
