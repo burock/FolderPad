@@ -1,23 +1,29 @@
-// Read-only previews of images, PDF and Office files. Each format lives in its own module and is only
+// Read-only previews of images, PDF and Office files, and the contents of archives. Each format lives in its own module and is only
 // loaded when a file of that kind is shown. Files are untrusted: nothing in them may run script here.
 
-export type Kind = "image" | "pdf" | "word" | "excel" | "powerpoint";
+export type Kind = "image" | "pdf" | "word" | "excel" | "powerpoint" | "archive";
 
 const EXT: Record<string, Kind> = {
   png: "image", jpg: "image", jpeg: "image", jfif: "image", gif: "image", webp: "image", avif: "image", bmp: "image", ico: "image", svg: "image",
   tif: "image", tiff: "image", heic: "image", heif: "image",
   pdf: "pdf", docx: "word", docm: "word", xlsx: "excel", xlsm: "excel", pptx: "powerpoint", pptm: "powerpoint", ppsx: "powerpoint",
+  zip: "archive", jar: "archive", war: "archive", tar: "archive", tgz: "archive", tbz: "archive", tbz2: "archive", txz: "archive", tzst: "archive",
 };
+/** Compressed tars with two extensions; other .gz, .xz… files are not archives. */
+const TAR_EXT = /\.tar\.(gz|bz2|xz|zst)$/i;
 export const extOf = (name: string) => (/\.([^.\\/]+)$/.exec(name)?.[1] ?? "").toLowerCase();
 /** The kind of preview a file name gets, or null when there is none for it. */
-export const kindOf = (name: string): Kind | null => EXT[extOf(name)] ?? null;
+export const kindOf = (name: string): Kind | null => (TAR_EXT.test(name) ? "archive" : EXT[extOf(name)] ?? null);
 
 const MB = 1024 * 1024;
-/** Files that have to be read whole. PDFs are read piece by piece, so they have no limit. */
-const LIMIT: Record<Kind, number> = { image: 150 * MB, pdf: Infinity, word: 60 * MB, excel: 60 * MB, powerpoint: 150 * MB };
+/** Files that have to be read whole. PDFs and archives are read piece by piece, so they have no limit. */
+const LIMIT: Record<Kind, number> = { image: 150 * MB, pdf: Infinity, word: 60 * MB, excel: 60 * MB, powerpoint: 150 * MB, archive: Infinity };
 
-/** What a tab remembers about its preview: zoom ("fit" adapts to the window), scroll position, sheet. */
-export type ViewState = { zoom?: number | "fit"; top?: number; left?: number; sheet?: number };
+/** What a tab remembers about its preview: zoom ("fit" adapts to the window), scroll position, sheet; for an
+ *  archive its open folders, filter and selected item (`reveal`: scroll to it next time). */
+export type ViewState = { zoom?: number | "fit"; top?: number; left?: number; sheet?: number; open?: string[]; filter?: string; sel?: string; reveal?: boolean };
+
+export type ArchiveItem = { path: string; is_dir: boolean; size: number; modified: number | null };
 
 export type Source = {
   name: string;
@@ -31,6 +37,8 @@ export type Source = {
   /** Asks for a PDF's password; null cancels. */
   askPassword: (retry: boolean) => Promise<string | null>;
   onStatus: (text: string) => void;
+  /** Archives: everything inside (paths start with "/"), and opening one of the files. */
+  archive?: { tree: () => Promise<{ items: ArchiveItem[]; note: string | null }>; open: (path: string, name: string) => Promise<void> };
 };
 
 export interface Viewer {
@@ -101,6 +109,7 @@ export async function mount(parent: HTMLElement, src: Source, alive: () => boole
   const kind = kindOf(src.name)!;
   if (!src.size && src.text === undefined) throw new PreviewError("This file is empty.");
   if (src.size > LIMIT[kind]) throw new PreviewError(`Previews of these files work up to ${LIMIT[kind] / MB} MB.`);
+  if (kind === "archive") return (await import("./archive")).mountArchive(parent, src, alive);
   if (kind === "pdf") {
     const m = await import("./pdf");
     return alive() ? m.mountPdf(parent, src, alive) : null;

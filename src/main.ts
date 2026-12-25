@@ -39,8 +39,36 @@ let homePath = "";
 const isWin = () => /^[A-Za-z]:|\\/.test(homePath);
 const sepOf = (p: string) => (p.includes("\\") && !p.includes("/") ? "\\" : "/");
 
+// The inside of an archive is a connection too, read-only, whose key says where the archive file is.
+const ARC = "archive\0";
+const isArc = (key: string) => key.startsWith(ARC);
+const arcKey = (conn: string, path: string) => `${ARC}${conn}\0${path}`;
+/** The archive file behind an archive's key. Its `conn` can be an archive again. */
+function arcFile(key: string) { const i = key.lastIndexOf("\0"); return { conn: key.slice(ARC.length, i), path: key.slice(i + 1) }; }
+/** The file on disk or on a server that holds this one: the outermost archive, or the file itself. */
+function outermost(conn: string, path: string) { while (isArc(conn)) ({ conn, path } = arcFile(conn)); return { conn, path }; }
+const arcParent = new Map<string, string>();   // archive key -> backend id its file was opened with
+async function ensureArchive(key: string): Promise<string> {
+  const f = arcFile(key), parent = await ensureConn(f.conn), have = live.get(key);
+  if (have && arcParent.get(key) === parent) return have;
+  if (have) invoke("disconnect", { id: have });
+  const id = await invoke<string>("open_archive", { id: parent, path: f.path });
+  live.set(key, id); arcParent.set(key, parent);
+  return id;
+}
+/** Forgets archives that no tab shows any more, nor a file from inside them. */
+function dropArchives() {
+  const used = new Set(tabs.flatMap(t => [t.conn, arcKey(t.conn, t.path)]));
+  for (const [key, id] of live) if (isArc(key) && !used.has(key)) { live.delete(key); arcParent.delete(key); invoke("disconnect", { id }); }
+}
+
 function ensureConn(key: string): Promise<string> {
   if (key === "local") return Promise.resolve("local");
+  if (isArc(key)) {
+    let p = inflight.get(key);
+    if (!p) inflight.set(key, p = ensureArchive(key).finally(() => inflight.delete(key)));
+    return p;
+  }
   const have = live.get(key); if (have) return Promise.resolve(have);
   let p = inflight.get(key); if (p) return p;
   const c = saved.find(s => s.id === key);
@@ -53,7 +81,7 @@ function ensureConn(key: string): Promise<string> {
   inflight.set(key, p);
   return p;
 }
-const connLabel = (key: string) => { const c = saved.find(s => s.id === key); return key === "local" ? "This computer" : c ? c.name || `${c.user}@${c.host}` : key; };
+const connLabel = (key: string): string => { if (isArc(key)) return baseName(arcFile(key).path); const c = saved.find(s => s.id === key); return key === "local" ? "This computer" : c ? c.name || `${c.user}@${c.host}` : key; };
 
 // ---- themed prompts ----
 const askDlg = $<HTMLDialogElement>("ask-dialog");
@@ -149,6 +177,7 @@ type Recent = { conn: string; path: string; name: string };
 let recents: Recent[] = JSON.parse(localStorage.getItem("recent") || "[]");
 const saveRecents = () => localStorage.setItem("recent", JSON.stringify(recents));
 function addRecent(conn: string, path: string, name: string) {
+  if (isArc(conn)) return;   // the archive itself is in the list
   recents = [{ conn, path, name }, ...recents.filter(r => !(r.conn === conn && r.path === path))].slice(0, 30);
   saveRecents();
   // Rebuild lazily so the list doesn't reshuffle under the cursor while it is open.
@@ -516,7 +545,17 @@ function startRename(_row: HTMLElement, nameEl: HTMLElement, e: { name: string; 
 /** Apply a path change to open tabs and favorites. `to === null` means the item was deleted. */
 function remapPaths(conn: string, from: string, to: string | null) {
   const s = sepOf(from), under = (p: string) => p === from || p.startsWith(from + s);
+  const moved = (key: string): string => {   // the key of an archive whose file was renamed
+    const f = arcFile(key);
+    return isArc(f.conn) ? arcKey(moved(f.conn), f.path) : arcKey(f.conn, to + f.path.slice(from.length));
+  };
   for (const t of [...tabs]) {
+    const o = outermost(t.conn, t.path);
+    if (isArc(t.conn) && o.conn === conn && under(o.path)) {
+      if (to === null) closeTab(t, true);
+      else { t.conn = moved(t.conn); ensureConn(t.conn).then(id => (t.id = id), () => {}); }
+      continue;
+    }
     if (t.conn !== conn || !under(t.path)) continue;
     if (to === null) closeTab(t, true);
     else { t.path = to + t.path.slice(from.length); t.name = baseName(t.path); }
@@ -599,6 +638,7 @@ const isUnder = (path: string, root: string) => {
   const s = sepOf(root); return path === root || path.startsWith(root.endsWith(s) ? root : root + s);
 };
 async function reveal(conn: string, path: string) {
+  ({ conn, path } = outermost(conn, path));
   const key = railFor(conn, path);
   // If the user navigated that entry somewhere else, go back to a folder that holds the file.
   let root = await railRoot(key).path();
@@ -622,12 +662,26 @@ async function reveal(conn: string, path: string) {
   if (t) { select(t.row); t.row.scrollIntoView({ block: "center" }); }
 }
 
+/** Opens the contents of the archive `key`, with `path` selected. */
+async function showInArchive(key: string, path: string) {
+  const f = arcFile(key);
+  let t = tabs.find(t => t.conn === f.conn && t.path === f.path);
+  if (t && t === current && t.mode !== "view") await setMode("view");
+  else if (t) t.mode = "view";
+  if (t && current === t) { select_(t); await render(); return; }
+  if (t) { select_(t); await activate(t); return; }
+  await openFile(f.conn, f.path, baseName(f.path));
+  t = tabs.find(t => t.conn === f.conn && t.path === f.path);
+  if (t) { select_(t); await render(); }
+  function select_(t: Tab) { t.view = { ...t.view, filter: "", sel: path, reveal: true }; }
+}
+
 // ======================= viewer & tabs =======================
 type Tab = { id: string; conn: string; name: string; path: string; info: Info; mode: "text" | "hex" | "grid" | "preview" | "split" | "view"; dirty: boolean;
   state?: EditorState; meta?: typeof ed.meta; grid?: grid.GridOpts; gridInfo?: string;
   /** A blank page that has never been saved: no path yet, Save asks where to put it. */
   untitled?: boolean;
-  /** Preview of an image, PDF or Office file ("view" mode): zoom, scroll position, sheet; and its status bar text. */
+  /** Preview of an image, PDF or Office file or contents of an archive ("view" mode): zoom, scroll position, sheet; and its status bar text. */
   view?: viewer.ViewState; viewInfo?: string;
   /** Hex view: lock, caret and unsaved byte changes. While it has changes there is no unsaved text (`state`). */
   hex?: hex.HexDoc;
@@ -647,7 +701,7 @@ const isEditMode = (m: Tab["mode"]) => m === "text" || m === "split";
 const isMarkdown = (t: Tab) => md.MD_EXT.test(t.name) || (t === current ? ed.meta.syntax : t.meta?.syntax) === "Markdown";
 /** Markdown files open in the view last picked for one (Text, Split or Preview). */
 const mdMode = (): Tab["mode"] => { const m = localStorage.getItem("mdMode"); return m === "split" || m === "preview" ? m : "text"; };
-/** Images, PDF and Office files, which have a "view" mode. SVG is the one that is also text. */
+/** Images, PDF and Office files and archives, which have a "view" mode. SVG is the one that is also text. */
 const isViewable = (t: Tab) => !t.untitled && viewer.kindOf(t.name) !== null;
 const isSvg = (t: Tab) => viewer.extOf(t.name) === "svg";
 let gridView: ReturnType<typeof grid.mountGrid> | null = null;
@@ -685,7 +739,7 @@ function renderTabs() {
     d.title = t.untitled ? "Blank page (not saved yet)" : `${t.conn === "local" ? "" : connLabel(t.conn) + ": "}${t.path}`
       + (t.ext === "changed" ? "\nChanged by another program" : t.ext === "deleted" ? "\nDeleted by another program" : "");
     if (t.ext) d.classList.add("ext");
-    if (t.conn !== "local") d.insertAdjacentHTML("beforeend", icon("server", 12, 1.8));
+    if (t.conn !== "local") d.insertAdjacentHTML("beforeend", icon(isArc(t.conn) ? "archive" : "server", 12, 1.8));
     const n = el("span", "tn"); n.textContent = t.name;
     const x = el("span", "tx", t.dirty ? '<span class="dirty-dot"></span>' : icon("x", 11, 2));
     if (t.dirty) { x.onmouseenter = () => (x.innerHTML = icon("x", 11, 2)); x.onmouseleave = () => (x.innerHTML = '<span class="dirty-dot"></span>'); }
@@ -711,7 +765,11 @@ function renderCrumbs() {
   const box = $("crumbs"); box.textContent = "";
   if (!current) { box.append(el("span", "none", "No file selected")); return; }
   const c = current;
-  if (c.conn !== "local") {
+  if (isArc(c.conn)) {
+    const chip = el("span", "conn-chip", icon("archive", 13, 1.8)); chip.append(document.createTextNode(connLabel(c.conn)));
+    chip.title = "Show what is in this archive"; chip.onclick = () => showInArchive(c.conn, c.path);
+    box.append(chip, el("span", "sepc", "›"));
+  } else if (c.conn !== "local") {
     const chip = el("span", "conn-chip", icon("server", 13, 1.8)); chip.append(document.createTextNode(connLabel(c.conn)));
     chip.title = "Show this connection in the sidebar"; chip.onclick = () => { showSidebar(); showRail(c.conn); };
     box.append(chip, el("span", "sepc", "›"));
@@ -726,7 +784,7 @@ function renderCrumbs() {
   const skipped = parts.length > 5; if (skipped) { parts = parts.slice(-5); acc = acc.slice(-5); }
   if (skipped) box.append(el("span", "sepc", "…"), el("span", "sepc", "›"));
   parts.forEach((p, i) => {
-    const s = el("span", "seg"); s.textContent = p; s.onclick = () => reveal(c.conn, acc[i]);
+    const s = el("span", "seg"); s.textContent = p; s.onclick = () => isArc(c.conn) ? showInArchive(c.conn, acc[i]) : reveal(c.conn, acc[i]);
     box.append(s, el("span", "sepc", "›"));
   });
   const cur = el("span", "cur"); cur.textContent = c.name + (c.dirty ? " •" : ""); box.append(cur);
@@ -735,7 +793,8 @@ function renderCrumbs() {
 function updateStatusBar() {
   const left = $("st-left"); left.textContent = "";
   if (!current) { $("st-pos").textContent = $("st-enc").textContent = $("st-eol").textContent = ""; return; }
-  if (current.conn !== "local") { left.append(el("span", "dot6"), document.createTextNode(`Connected to ${connLabel(current.conn)} · `)); }
+  if (isArc(current.conn)) left.append(document.createTextNode(`Read-only, inside ${connLabel(current.conn)} · `));
+  else if (current.conn !== "local") { left.append(el("span", "dot6"), document.createTextNode(`Connected to ${connLabel(current.conn)} · `)); }
   const txt = current.mode === "hex" ? hexStatus(current) : current.mode === "grid" ? current.gridInfo ?? "Table" : current.mode === "preview" ? "Markdown preview" : current.mode === "view" ? current.viewInfo ?? "Preview" : ed.meta.syntax === "None" ? "Plain text" : ed.meta.syntax;
   left.append(document.createTextNode(txt));
   if (isEditMode(current.mode)) {
@@ -785,11 +844,13 @@ async function openFile(connKey: string, path: string, name: string) {
     addRecent(connKey, path, name);
     if (t.mode === "hex") void stampTab(t);   // text views stamp when they read the file (render)
     stash(); tabs.push(t); current = t; resetFind(); $("info-pop").hidden = true;
-    Object.assign(ed.meta, { encoding: info.encoding, readonly: false, syntax: "AUTO" });
+    Object.assign(ed.meta, { encoding: info.encoding, readonly: isArc(connKey), syntax: "AUTO" });
     saveBtn.disabled = true;
     renderTabs(); await render();
     if (connKey === "local" && !info.binary) offerDefaultApp();
   } catch (err) {
+    if (isArc(connKey)) { await ask(`Couldn't open “${name}”`, String(err), { noCancel: true }); return; }   // keep the archive on screen
+    content.textContent = ""; content.append(el("div", "err", String(err)));
     const box = el("div", "err"); box.textContent = String(err);
     if (needsAdmin(connKey, err)) box.append(adminButton(path));
     content.textContent = ""; content.append(box);
@@ -826,7 +887,7 @@ async function closeTab(t: Tab, force = false) {
     const next = tabs[i] ?? tabs[i - 1];
     if (next) await activate(next); else showEmpty();
   }
-  renderTabs();
+  renderTabs(); dropArchives();
 }
 /**
  * Closes several tabs, leaving `keep` in front. Asks once about unsaved changes, before anything closes:
@@ -857,7 +918,7 @@ async function closeTabs(list: Tab[], keep?: Tab) {
     const next = keep && tabs.includes(keep) ? keep : current ?? tabs[0];
     if (next) await activate(next); else showEmpty();
   } finally { handling = false; }
-  renderTabs(); handlePending();
+  renderTabs(); dropArchives(); handlePending();
 }
 const closeOthers = () => { if (current) closeTabs(tabs.filter(t => t !== current), current); };
 function cycleTab(dir: number) { if (tabs.length > 1 && current) activate(tabs[(tabs.indexOf(current) + dir + tabs.length) % tabs.length]); }
@@ -921,7 +982,7 @@ async function render() {
   syncMenu(); updateStatusBar();
 }
 
-/** Shows the preview of an image, PDF or Office file, or says why there is none. */
+/** Shows the preview of an image, PDF or Office file or what is in an archive, or says why there is none. */
 async function renderView(c: Tab) {
   ed.destroy(); $("replace-bar").hidden = true;
   content.textContent = "";
@@ -938,6 +999,10 @@ async function renderView(c: Tab) {
       openUrl: mdHost(c).openUrl,
       askPassword: retry => ask(retry ? "Wrong password" : "Password needed", `“${c.name}” is protected. Enter its password to open it.`, { input: true, secret: true, ok: "Open" }),
       onStatus: s => { c.viewInfo = s; if (current === c) updateStatusBar(); },
+      archive: {
+        tree: async () => invoke("archive_tree", { id: await ensureConn(arcKey(c.conn, c.path)) }),
+        open: (path, name) => openFile(arcKey(c.conn, c.path), path, name),
+      },
     }, alive);
     if (!v) return;
     if (!alive()) { v.dispose(); return; }
@@ -1000,7 +1065,9 @@ function syncSeg() {
   segSplit.hidden = !mdOk; segPreview.hidden = !mdOk && !isViewable(c);
   if (isViewable(c)) { segText.hidden = c.info.binary; segGrid.hidden = true; if (c.mode === "view") segPreview.classList.add("on"); }
   else segText.hidden = false;
-  segPreview.title = `${isViewable(c) ? "Preview" : "Rendered Markdown"} (${key("⇧⌘V")})`;
+  const arc = isViewable(c) && viewer.kindOf(c.name) === "archive";
+  segPreview.textContent = arc ? "Contents" : "Preview";
+  segPreview.title = `${arc ? "What is in this archive" : isViewable(c) ? "Preview" : "Rendered Markdown"} (${key("⇧⌘V")})`;
 }
 
 function setMode(m: Tab["mode"]): Promise<unknown> | undefined {
@@ -1042,6 +1109,7 @@ function once(name: string, fn: () => unknown) {
 async function save() {
   if (current?.untitled) return saveAs();
   if (!current || !current.dirty) return;
+  if (isArc(current.conn)) return saveAs();   // archives are read-only: save a copy
   if (current.hex?.edits.size) return saveHex(current);
   const c = current, text = tabText(c); if (text === null) return;
   // Don't silently overwrite what another program wrote since we read the file.
@@ -1084,6 +1152,9 @@ async function saveAs() {
     to = s.conn === "local" ? null : await askRemote(s.conn, joinPath(s.path || "/", name), { alt: "Save on this computer…" });
     if (s.conn !== "local" && to !== ALT) conn = s.conn;
     else { conn = "local"; to = await saveDialog({ title: "Save", defaultPath: joinPath(s.conn === "local" && s.path ? s.path : homePath, name) }); }
+  } else if (isArc(c.conn)) {   // a copy on this computer, next to the archive when that is here
+    const o = outermost(c.conn, c.path);
+    conn = "local"; to = await saveDialog({ title: "Save As", defaultPath: joinPath(o.conn === "local" ? parentOf(o.path) : homePath, c.name) });
   } else if (c.conn === "local") {
     to = await saveDialog({ title: "Save As", defaultPath: c.path });   // the native dialog asks before replacing
   } else to = await askRemote(c.conn, c.path);
@@ -1093,12 +1164,14 @@ async function saveAs() {
   catch (e) { await ask("Save As failed", String(e)); return; }
   const other = tabs.find(t => t !== c && t.conn === conn && t.path === to); if (other) await closeTab(other, true);
   const oldName = c.name, wasUntitled = c.untitled;
+  if (isArc(c.conn)) { ed.meta.readonly = false; ed.reconfigure(); }   // the copy can be edited
   c.conn = conn; c.id = id; c.untitled = false;
   c.path = to; c.name = baseName(to); c.info = { ...c.info, size: text.length };
   setDirty(false); addRecent(c.conn, c.path, c.name); await stampTab(c);
   if (isEditMode(c.mode) && (wasUntitled ? ed.meta.syntax === "None" : oldName.split(".").pop() !== c.name.split(".").pop())) await ed.setSyntax("AUTO", c.name);
   infoBtn.hidden = segHex.hidden = false; syncSeg();
   syncMenu(); updateStatusBar(); renderTabs(); renderCrumbs();
+  dropArchives();
   await refreshDir(c.conn, parentOf(to));
 }
 
@@ -1125,7 +1198,7 @@ async function diskStamp(t: Tab): Promise<Stamp | "gone" | null> {
   } catch (e) { return MISSING.test(String(e)) ? "gone" : null; }
 }
 async function stampTab(t: Tab) {
-  if (t.untitled) return;
+  if (t.untitled || isArc(t.conn)) return;   // for files in an archive, the archive is what changes
   const s = await diskStamp(t);
   if (s && s !== "gone") { t.disk = s; t.ext = undefined; }
 }
@@ -1225,10 +1298,11 @@ addEventListener("focus", () => checkTabs(true));
 getCurrentWindow().onFocusChanged(e => { if (e.payload) checkTabs(true); }).catch(() => {});
 
 // ---- beautify ----
+const ARC_READONLY = `Files inside an archive are read-only. Save As (${key("⇧⌘S")}) makes a copy you can edit.`;
 /** Pretty-prints the selection, or the whole document when nothing is selected. One undo step. */
 async function runBeautify() {
   if (!current || !isEditMode(current.mode) || !ed.view) return;
-  if (ed.meta.readonly) { await ask("Beautify", "Editing is turned off for this file (Format ▸ Prevent Editing)."); return; }
+  if (ed.meta.readonly) { await ask("Beautify", isArc(current.conn) ? ARC_READONLY : "Editing is turned off for this file (Format ▸ Prevent Editing)."); return; }
   const v = ed.view, sel = v.state.selection.main, whole = sel.empty;
   const src = whole ? v.state.doc.toString() : v.state.sliceDoc(sel.from, sel.to);
   if (!src.trim()) return;
@@ -1283,6 +1357,7 @@ function syncHexLock() {
 async function toggleHexLock() {
   const c = current; if (c?.mode !== "hex" || !c.hex) return;
   if (!c.hex.unlocked) {
+    if (isArc(c.conn)) { await ask("Hex mode", "Files inside an archive are read-only.", { noCancel: true }); return; }
     if (ed.meta.readonly) { await ask("Hex mode", "Editing is turned off for this file (Format ▸ Prevent Editing)."); return; }
     if (c.dirty && !c.hex.edits.size) {   // unsaved text: the bytes shown here are still the old ones
       if ((await ask("Unsaved text changes", `“${c.name}” has changes from the Text view that aren't saved yet. Save them before editing the bytes?`, { ok: "Save and Unlock" })) === null) return;
@@ -1501,6 +1576,7 @@ let palItems: PalItem[] = [], palIdx = 0, palFilesOnly = false, palScope: Scope 
 
 async function palScopeNow(): Promise<Scope> {
   if (!isVirtual(rail)) { const r = railRoot(rail); return { conn: r.conn, path: await r.path() }; }
+  if (current && isArc(current.conn)) { const o = outermost(current.conn, current.path); return { conn: o.conn, path: parentOf(o.path) }; }
   return { conn: current?.conn ?? "local", path: current && !current.untitled ? current.path.replace(/[\\/][^\\/]*$/, "") || "/" : homePath };
 }
 async function loadIndex(s: Scope) {

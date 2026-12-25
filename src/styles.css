@@ -340,6 +340,24 @@ body.autohide.peek #sidebar { transform:none; visibility:visible; transition:tra
 .xl-tabs button { padding:3px 12px; border-radius:6px; font-size:12px; color:var(--t2); white-space:nowrap; flex:none; }
 .xl-tabs button:hover { background:var(--hover); } .xl-tabs button.on { background:var(--seg); color:var(--t1); font-weight:500; }
 
+/* contents of an archive */
+.arc-view { background:var(--win); }
+.arc-inner { position:relative; }
+.arc-row { position:absolute; left:0; right:0; height:24px; display:flex; align-items:center; gap:5px; padding:0 20px 0 14px; font-size:13px; white-space:nowrap; }
+.arc-inner .arc-row:hover { background:var(--hover); }
+.arc-head { position:static; flex:none; padding-left:49px; font-size:11px; color:var(--t2); border-bottom:1px solid var(--sep); }
+.arc-row .name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.arc-row .size { width:90px; text-align:right; color:var(--t2); font-variant-numeric:tabular-nums; flex:none; }
+.arc-row .date { width:120px; padding-left:20px; color:var(--t2); font-variant-numeric:tabular-nums; flex:none; }
+.arc-row .chev { color:var(--t3); } .arc-row .chev.open { transform:rotate(90deg); } .arc-row .chev.none { visibility:hidden; }
+.arc-row .ico-folder { color:var(--folder); } .arc-row .ico-folder svg { fill:var(--folder-fill); } .arc-row .ico-file { color:var(--file); }
+.arc-row.sel, .arc-inner .arc-row.sel:hover { background:var(--sel-bg); color:var(--sel-t); }
+.arc-row.sel :is(.chev, .size, .date, .ico-folder, .ico-file) { color:inherit; }
+.arc-filter { width:200px; height:24px; padding:0 8px; border:0; outline:0; border-radius:6px; background:var(--field); font-size:12px; }
+.arc-filter:focus { box-shadow:0 0 0 3px rgba(0,122,255,.35); }
+.arc-note { flex:none; padding:6px 20px; font-size:12px; color:var(--warn, #c77c00); border-bottom:1px solid var(--sep); }
+.arc-none { padding:24px; text-align:center; color:var(--t2); font-size:13px; }
+
 /* font settings */
 #font-dialog { width:440px; }
 #font-dialog .fields { display:flex; gap:10px; }

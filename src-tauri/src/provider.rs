@@ -68,9 +68,13 @@ pub trait Provider: Send + Sync {
     /// Local: move to the Trash. Remote: permanent (directories must be empty).
     fn delete(&self, path: &str, is_dir: bool) -> Result<String, String>;
     fn exists(&self, path: &str) -> bool;
+    /// Everything inside, for archives.
+    fn tree(&self) -> Result<crate::archive::Listing, String> {
+        Err("not an archive".into())
+    }
 }
 
-fn sort_entries(v: &mut Vec<Entry>) {
+pub fn sort_entries(v: &mut Vec<Entry>) {
     v.sort_by(|a, b| {
         b.is_dir
             .cmp(&a.is_dir)

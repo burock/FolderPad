@@ -1,3 +1,4 @@
+mod archive;
 mod admin;
 mod fonts;
 mod netdrives;
@@ -45,6 +46,22 @@ fn connect_sftp(
     let id = format!("sftp-{}", *n);
     state.map.lock().unwrap().insert(id.clone(), Arc::new(s));
     Ok(id)
+}
+
+/// Makes the inside of a .zip or .tar file available as a (read-only) connection. Nothing is read yet.
+#[tauri::command]
+fn open_archive(state: State<Connections>, id: String, path: String) -> Result<String, String> {
+    let a = archive::Archive::open(state.get(&id)?, path);
+    let mut n = state.next.lock().unwrap();
+    *n += 1;
+    let id = format!("archive-{}", *n);
+    state.map.lock().unwrap().insert(id.clone(), Arc::new(a));
+    Ok(id)
+}
+
+#[tauri::command(async)]
+fn archive_tree(state: State<Connections>, id: String) -> Result<archive::Listing, String> {
+    state.get(&id)?.tree()
 }
 
 #[tauri::command]
@@ -671,6 +688,8 @@ pub fn run() {
         .manage(Connections { map: Mutex::new(map), next: Mutex::new(0) })
         .invoke_handler(tauri::generate_handler![
             open_url, mono_fonts,
+            connect_sftp, disconnect, open_archive, archive_tree, home_dir, list_dir, file_info, read_chunk, read_text, write_text, write_patches, build_menu, set_menu_checks, file_stat, file_hash, secret_set, secret_get, secret_delete, list_files, search_files, cancel_search, fs_create, fs_rename, fs_delete,
+            take_open_paths, shell_integration, default_app_register, default_app_status, default_app_settings, local_is_network, update_check, update_install, restart_app
             connect_sftp, disconnect, home_dir, list_dir, file_info, read_chunk, read_text, write_text, write_patches, build_menu, set_menu_checks, file_stat, file_hash, secret_set, secret_get, secret_delete, list_files, search_files, cancel_search, fs_create, fs_rename, fs_delete,
             take_open_paths, shell_integration, default_app_register, default_app_status, default_app_settings, default_app_for, open_in_default_app, local_is_network, update_check, update_install, restart_app
             take_open_paths, shell_integration, default_app_register, default_app_status, default_app_settings, admin_status, restart_as_admin, local_is_network, update_check, update_install, restart_app
