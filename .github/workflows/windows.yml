@@ -38,6 +38,11 @@ jobs:
           npm pkg set version="$base.$count"
           echo "Building FolderPad $base.$count (${GITHUB_SHA::7}) from ${GITHUB_REF_NAME}"
 
+      - run: npm run build
+
+      - name: Rust tests (some only run on Windows)
+        run: cargo test --lib --manifest-path src-tauri/Cargo.toml
+
       - run: npm run tauri build
 
       - uses: actions/upload-artifact@v4

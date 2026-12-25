@@ -490,7 +490,7 @@ async function mountDir(parent: HTMLElement, connKey: string, path: string, dept
     const entries = await invoke<Entry[]>("list_dir", { id, path });
     for (const e of entries) parent.append(makeRow(e, connKey, depth).wrap);
     if (!entries.length) note("hint", "Empty folder");
-  } catch (err) { note("err", String(err)); }
+  } catch (err) { note("err", String(err)); if (needsAdmin(connKey, err)) parent.lastElementChild!.append(adminButton(path)); }
 }
 
 // ---- create / rename / delete ----
@@ -789,7 +789,11 @@ async function openFile(connKey: string, path: string, name: string) {
     saveBtn.disabled = true;
     renderTabs(); await render();
     if (connKey === "local" && !info.binary) offerDefaultApp();
-  } catch (err) { content.textContent = ""; content.append(el("div", "err", String(err))); }
+  } catch (err) {
+    const box = el("div", "err"); box.textContent = String(err);
+    if (needsAdmin(connKey, err)) box.append(adminButton(path));
+    content.textContent = ""; content.append(box);
+  }
 }
 
 /** Opens an empty, unsaved page. Save asks where to put it; closing it asks to save or discard. */
@@ -1048,7 +1052,7 @@ async function save() {
     if (current !== c) return;
   }
   try { await invoke("write_text", { id: c.id, path: c.path, content: text, encoding: ed.meta.encoding }); setDirty(false); await stampTab(c); }
-  catch (e) { await ask("Save failed", String(e)); return; }
+  catch (e) { await saveFailed(c, e); return; }
   if (c.mode === "hex") {   // the bytes on screen are from before the save
     await refreshInfo(c);
     if (current === c && c.mode === "hex") { syncSeg(); renderHex(c); updateStatusBar(); }
@@ -1305,7 +1309,7 @@ async function saveHex(c: Tab) {
   }
   const snap = doc.snapshot(), view = hexView;
   try { await invoke("write_patches", { id: c.id, path: c.path, patches: hex.patchesOf(snap) }); }
-  catch (e) { await ask("Save failed", String(e)); return; }
+  catch (e) { await saveFailed(c, e); return; }
   doc.saved(snap); if (view === hexView) view?.written(snap);
   c.dirty = doc.edits.size > 0;
   await Promise.all([stampTab(c), refreshInfo(c)]);
@@ -1636,6 +1640,7 @@ async function onMenu(id: string) {
   if (kind === "extchange") { setExtMode(val as ExtMode); syncMenu(); return; }
   if (fileView && ["font:bigger", "font:smaller", "font:reset"].includes(id)) { fileView.zoom(val === "bigger" ? 1 : val === "smaller" ? -1 : 0); return; }
   if (id === "beautify") { once("beautify", runBeautify); return; }
+  if (id === "admin") { once("admin", () => runAsAdmin()); return; }
   if (id === "default-app") { once("default-app", chooseDefaultApp); return; }
   if (id === "explorer-menu") { await setExplorerMenu(!explorerMenuOn()); syncMenu(); return; }
   if (kind === "find") {
@@ -1928,6 +1933,35 @@ async function confirmDefaultApp() {
   await ask("Default text editor", "FolderPad now opens your .txt files.", { noCancel: true });
 }
 
+// ======================= administrator mode (Windows) =======================
+// Windows gives administrator rights to a program only when it starts, so this restarts FolderPad with
+// Windows' own permission prompt and opens the same files again.
+let admin = { supported: false, elevated: false };
+const DENIED = /\(os error 5\)/;
+const needsAdmin = (conn: string, err: unknown) => conn === "local" && admin.supported && !admin.elevated && DENIED.test(String(err));
+/** Shown under an "Access is denied" message; `path` is opened after the restart. */
+function adminButton(path: string) {
+  const b = el("button", "admin-btn", "Open in administrator mode…");
+  b.onclick = () => runAsAdmin(path);
+  return b;
+}
+async function runAsAdmin(path?: string) {
+  if (!admin.supported || admin.elevated || modalOpen()) return;
+  const dirty = tabs.filter(t => t.dirty), remote = tabs.some(t => t.conn !== "local");
+  let msg = "FolderPad restarts, and Windows asks for your permission. The files you have open are opened again" + (remote ? ", except those on servers." : ".")
+    + "\n\nUntil you close it, you can't drag files in from Explorer, and network drives may have to reconnect. Both are Windows restrictions.";
+  if (dirty.length) msg += "\n\n" + (dirty.length === 1 ? `“${dirty[0].name}” has unsaved changes, which will be lost.` : `${dirty.length} tabs have unsaved changes, which will be lost.`);
+  if ((await ask("Administrator mode", msg, { ok: dirty.length ? "Discard and Restart" : "Restart" })) === null) return;
+  // The last one ends up in front and is shown in the sidebar.
+  const open = [...tabs.filter(t => t !== current), ...(current ? [current] : [])].filter(t => t.conn === "local" && !t.untitled).map(t => t.path);
+  const paths = path === undefined ? open : [...open.filter(p => p !== path), path];
+  // Resolves to false when the user says no to Windows: everything stays as it is.
+  try { await invoke<boolean>("restart_as_admin", { paths }); }
+  catch (e) { await ask("Administrator mode", String(e), { noCancel: true }); }
+}
+const saveFailed = (c: Tab, e: unknown) => ask("Save failed", String(e) + (needsAdmin(c.conn, e)
+  ? "\n\nThis file may need administrator rights. Save your changes elsewhere with Save As, or copy them, then use File ▸ Run in Administrator Mode." : ""));
+
 // ======================= updates =======================
 // Help/FolderPad ▸ Check for Updates… asks GitHub (the latest release's latest.json) through the
 // updater plugin. With "Check for Updates Automatically" on, a quiet check runs at most once a day
@@ -2010,6 +2044,7 @@ findPrev.title = `Previous match (${isMac ? "⇧↩" : "Shift+Enter"})`; findNex
 document.querySelector("#find-field kbd")!.textContent = key("⌘F");
 (async () => {
   homePath = await homeOf("local");
+  if (isWin()) admin = await invoke<typeof admin>("admin_status").catch(() => admin);
   showEmpty(); renderRail(); showRail("home");
   invoke("build_menu", { languages: ed.languageNames }).then(() => { ed.reconfigure(); syncMenu(); });
   if (explorerMenuOn()) invoke("shell_integration", { on: true }).catch(() => {});
