@@ -33,6 +33,12 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2.14.1"
 fontdb = "0.24.0"
 ttf-parser = "0.25"
+rc-zip-sync = { version = "4", default-features = false, features = ["deflate", "deflate64", "bzip2", "zstd"] }
+tar = { version = "0.4", default-features = false }
+flate2 = "1"
+bzip2 = "0.6"
+zstd = "0.13"
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "optimization", "xz"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
