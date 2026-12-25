@@ -850,7 +850,6 @@ async function openFile(connKey: string, path: string, name: string) {
     if (connKey === "local" && !info.binary) offerDefaultApp();
   } catch (err) {
     if (isArc(connKey)) { await ask(`Couldn't open “${name}”`, String(err), { noCancel: true }); return; }   // keep the archive on screen
-    content.textContent = ""; content.append(el("div", "err", String(err)));
     const box = el("div", "err"); box.textContent = String(err);
     if (needsAdmin(connKey, err)) box.append(adminButton(path));
     content.textContent = ""; content.append(box);
