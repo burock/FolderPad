@@ -1,8 +1,9 @@
 name: Build
 
 # Runs on v* tags (builds every platform, attaches installers to a draft release, and publishes
-# that release once every platform has built) and manually from the Actions tab (builds every
-# platform, no release).
+# that release once every platform has built) and manually from the Actions tab (on a branch:
+# builds every platform, no release). To publish a release, use the Release workflow
+# (release.yml), which tags main and starts this one on the tag.
 # Every run uploads the installers as downloadable artifacts:
 #   FolderPad-macos-arm64-<version> / FolderPad-macos-x64-<version>: .dmg
 #   FolderPad-linux-<version>: .deb, .rpm, .AppImage
@@ -190,7 +191,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          # Only tag pushes create a draft release; manual runs just build.
+          # Only runs on a tag create a draft release; runs on a branch just build.
           tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
           releaseName: FolderPad ${{ github.ref_name }}
           releaseBody: See the assets below to download and install.
