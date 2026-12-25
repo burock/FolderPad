@@ -1472,8 +1472,15 @@ const ctx = $("ctx");
 function showCtx(ev: MouseEvent, items: [string, () => void][]) {
   ctx.textContent = "";
   for (const [label, fn] of items) { const d = el("div"); d.textContent = label; d.onclick = () => { ctx.hidden = true; fn(); }; ctx.append(d); }
-  ctx.style.left = Math.min(ev.clientX, innerWidth - 190) + "px"; ctx.style.top = ev.clientY + "px"; ctx.hidden = false;
+  // Measure at the corner, where the window edges can't squeeze the menu, then place it so that all of it shows.
+  ctx.style.left = ctx.style.top = "0"; ctx.hidden = false; ctx.scrollTop = 0;
+  const { width, height } = ctx.getBoundingClientRect(), gap = 6;
+  const fit = (at: number, size: number, room: number) => Math.max(gap, Math.min(at, room - size - gap));
+  const above = ev.clientY + height + gap > innerHeight && ev.clientY - height >= gap;
+  ctx.style.left = fit(ev.clientX, width, innerWidth) + "px";
+  ctx.style.top = fit(above ? ev.clientY - height : ev.clientY, height, innerHeight) + "px";
 }
+addEventListener("resize", () => { ctx.hidden = true; });
 addEventListener("mousedown", ev => { if (!ctx.contains(ev.target as Node)) ctx.hidden = true; });
 
 // ======================= find in files (4c) =======================
