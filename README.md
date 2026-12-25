@@ -45,7 +45,7 @@ Older versions are on the [releases](../../releases) page. Builds made between r
 
 Copies installed from a release can update themselves: **FolderPad ▸ Check for Updates…** on macOS, **Help ▸ Check for Updates…** on Windows and Linux. A quiet check also runs once a day (turn it off with *Check for Updates Automatically* in the same menu). On Linux, use the AppImage for in-app updates. Copies built from source can't update themselves.
 
-To publish a release, push a tag such as `v0.1.120`: the Build workflow builds every platform and publishes the release when all of them succeed. In-app updates need the updater signing key in the repository secrets; see the top of `.github/workflows/build.yml`.
+To publish a release, open the [Release workflow](../../actions/workflows/release.yml) and choose **Run workflow** on `main`. It tags the newest commit (such as `v0.1.120`), and the Build workflow then builds every platform and publishes the release when all of them succeed. Pushing such a tag yourself does the same. In-app updates need the updater signing key in the repository secrets; see the top of `.github/workflows/build.yml`.
 
 ## Build from source
 
