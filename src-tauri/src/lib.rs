@@ -1,6 +1,8 @@
 mod archive;
+mod admin;
 mod fonts;
 mod netdrives;
+mod open_with;
 mod provider;
 mod shell;
 mod default_app;
@@ -74,9 +76,15 @@ fn home_dir(state: State<Connections>, id: String) -> Result<String, String> {
     state.get(&id)?.home()
 }
 
+/// Lists a folder the user opened, also when it is one of Windows' old-name links such as
+/// "Local Settings" (see `Provider::list_link`).
+fn list_through(p: &dyn Provider, path: &str) -> Result<Vec<Entry>, String> {
+    p.list(path).or_else(|e| p.list_link(path).ok_or(e))
+}
+
 #[tauri::command(async)]
 fn list_dir(state: State<Connections>, id: String, path: String) -> Result<Vec<Entry>, String> {
-    state.get(&id)?.list(&path)
+    list_through(&*state.get(&id)?, &path)
 }
 
 #[tauri::command(async)]
@@ -315,6 +323,10 @@ fn build_menu(app: AppHandle, state: State<MenuChecks>, languages: Vec<String>) 
                         items.push(Box::new(sep()?));
                         items.push(Box::new(check(&app, m, "explorer-menu", "Add “Open with FolderPad” to Explorer")?));
                         items.push(Box::new(plain(&app, "default-app", "Make Default for Text Files…", None)?));
+                        items.push(Box::new(sep()?));
+                        let elevated = admin::is_elevated();
+                        let text = if elevated { "Running in Administrator Mode" } else { "Run in Administrator Mode…" };
+                        items.push(Box::new(MenuItem::with_id(&app, "admin", text, !elevated, None::<&str>).map_err(|e| e.to_string())?));
                     }
                     items.push(Box::new(sep()?));
                     for (i, it) in items.iter().enumerate() { let _ = s.insert(it.as_ref(), i); }
@@ -437,10 +449,11 @@ fn skip_dir(path: &str, name: &str) -> bool {
 }
 
 /// Breadth-first walk of `root`, calling `visit` for every file. Stops when `visit` returns false.
+/// Only `root` itself is listed through an old-name link: below it they point back up and would loop.
 fn walk(p: &dyn Provider, root: &str, mut visit: impl FnMut(&Entry) -> bool) {
     let mut q = VecDeque::from([root.to_string()]);
     while let Some(dir) = q.pop_front() {
-        let Ok(entries) = p.list(&dir) else { continue };
+        let Ok(entries) = (if dir == root { list_through(p, &dir) } else { p.list(&dir) }) else { continue };
         for e in entries {
             if e.is_dir {
                 if !skip_dir(&e.path, &e.name) { q.push_back(e.path.clone()); }
@@ -600,6 +613,39 @@ fn default_app_settings() -> Result<(), String> {
     default_app::open_settings()
 }
 
+/// The app the system opens this local file with, for the "Open in …" label.
+#[tauri::command(async)]
+fn default_app_for(path: String) -> open_with::DefaultApp {
+    open_with::default_app(std::path::Path::new(&path))
+}
+
+/// Opens a local file in its default app. Not async, like `default_app_settings`.
+#[tauri::command]
+fn open_in_default_app(path: String) -> Result<(), String> {
+    let p = std::path::Path::new(&path);
+    if !p.is_absolute() || !p.exists() { return Err("The file no longer exists.".into()); }
+    open_with::open(p)
+#[tauri::command]
+fn admin_status() -> admin::Status {
+    admin::status()
+}
+
+/// Windows: restarts FolderPad as administrator with `paths` open. False when the user turned Windows'
+/// permission prompt down; nothing changes then. Not async: ShellExecute wants the main thread's COM setup.
+#[tauri::command]
+#[cfg_attr(not(windows), allow(unused_variables))]
+fn restart_as_admin(app: AppHandle, window: tauri::WebviewWindow, paths: Vec<String>) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+        let started = admin::relaunch(hwnd.0, &paths)?;
+        if started { app.exit(0); }
+        Ok(started)
+    }
+    #[cfg(not(windows))]
+    Err("Administrator mode is only available on Windows.".into())
+}
+
 /// True for a mapped network drive or a \\server\share path (Windows); they have no Recycle Bin.
 #[tauri::command(async)]
 fn local_is_network(path: String) -> bool {
@@ -613,6 +659,9 @@ pub fn run() {
     let cwd = std::env::current_dir().unwrap_or_default();
     let initial = paths_from_args(std::env::args().skip(1), &cwd);
     let context = tauri::generate_context!();
+    let elevated = admin::is_elevated();
+    if elevated { admin::wait_for_previous(); }
+    else if admin::hand_over(&context.config().identifier) { return; }
     let updates = context.config().plugins.0.get("updater").is_some_and(|v| !v.is_null());
     let mut builder = tauri::Builder::default();
     if updates { builder = builder.plugin(tauri_plugin_updater::Builder::new().build()); }
@@ -622,6 +671,13 @@ pub fn run() {
             deliver_paths(app, paths_from_args(argv.into_iter().skip(1), std::path::Path::new(&cwd)));
         }))
         .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            if elevated {
+                admin::accept_files(&app.config().identifier);
+                if let Some(w) = app.get_webview_window("main") { w.set_title("FolderPad (Administrator)")?; }
+            }
+            Ok(())
+        })
         .manage(PendingOpen(Mutex::new(Some(initial))))
         .manage(SearchState(AtomicU32::new(0)))
         .manage(MenuChecks(Mutex::new(HashMap::new())))
@@ -634,6 +690,9 @@ pub fn run() {
             open_url, mono_fonts,
             connect_sftp, disconnect, open_archive, archive_tree, home_dir, list_dir, file_info, read_chunk, read_text, write_text, write_patches, build_menu, set_menu_checks, file_stat, file_hash, secret_set, secret_get, secret_delete, list_files, search_files, cancel_search, fs_create, fs_rename, fs_delete,
             take_open_paths, shell_integration, default_app_register, default_app_status, default_app_settings, local_is_network, update_check, update_install, restart_app
+            connect_sftp, disconnect, home_dir, list_dir, file_info, read_chunk, read_text, write_text, write_patches, build_menu, set_menu_checks, file_stat, file_hash, secret_set, secret_get, secret_delete, list_files, search_files, cancel_search, fs_create, fs_rename, fs_delete,
+            take_open_paths, shell_integration, default_app_register, default_app_status, default_app_settings, default_app_for, open_in_default_app, local_is_network, update_check, update_install, restart_app
+            take_open_paths, shell_integration, default_app_register, default_app_status, default_app_settings, admin_status, restart_as_admin, local_is_network, update_check, update_install, restart_app
         ])
         .build(context)
         .expect("error while running tauri application")

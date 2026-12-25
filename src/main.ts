@@ -476,9 +476,10 @@ function makeRow(e: { name: string; path: string; is_dir: boolean }, connKey: st
   };
   const rename = () => startRename(row, name, e, connKey);
   renameFns.set(row, rename);
-  row.oncontextmenu = ev => {
+  row.oncontextmenu = async ev => {
     ev.preventDefault(); select(row); lastSel = { conn: connKey, path: e.path, is_dir: e.is_dir };
     const items: [string, () => void][] = [];
+    if (!e.is_dir) items.push(...await openInItems(connKey, e));
     if (e.is_dir) items.push(["Open here", () => navigate(railFor(connKey, e.path), e.path)], ["New File…", () => createItem(connKey, e.path, false)], ["New Folder…", () => createItem(connKey, e.path, true)], ["Find in folder…", () => openSearch({ conn: connKey, path: e.path })]);
     items.push(["Rename", rename], [connKey === "local" ? "Move to Trash" : "Delete…", () => deleteItem(connKey, e)]);
     showCtx(ev, items);
@@ -518,7 +519,7 @@ async function mountDir(parent: HTMLElement, connKey: string, path: string, dept
     const entries = await invoke<Entry[]>("list_dir", { id, path });
     for (const e of entries) parent.append(makeRow(e, connKey, depth).wrap);
     if (!entries.length) note("hint", "Empty folder");
-  } catch (err) { note("err", String(err)); }
+  } catch (err) { note("err", String(err)); if (needsAdmin(connKey, err)) parent.lastElementChild!.append(adminButton(path)); }
 }
 
 // ---- create / rename / delete ----
@@ -746,9 +747,9 @@ function renderTabs() {
     d.append(n, x);
     d.onmousedown = ev => { if (ev.button === 1) { ev.preventDefault(); closeTab(t); } };
     d.onclick = () => activate(t);
-    d.oncontextmenu = ev => {
+    d.oncontextmenu = async ev => {
       ev.preventDefault();
-      const items: [string, () => void][] = [["Close", () => closeTab(t)], ["Close All", () => closeTabs([...tabs])]];
+      const items: [string, () => void][] = [...(t.untitled ? [] : await openInItems(t.conn, t)), ["Close", () => closeTab(t)], ["Close All", () => closeTabs([...tabs])]];
       if (tabs.length > 1) items.push(["Close All But This", () => closeTabs(tabs.filter(x => x !== t), t)]);
       showCtx(ev, items);
     };
@@ -850,6 +851,9 @@ async function openFile(connKey: string, path: string, name: string) {
   } catch (err) {
     if (isArc(connKey)) { await ask(`Couldn't open “${name}”`, String(err), { noCancel: true }); return; }   // keep the archive on screen
     content.textContent = ""; content.append(el("div", "err", String(err)));
+    const box = el("div", "err"); box.textContent = String(err);
+    if (needsAdmin(connKey, err)) box.append(adminButton(path));
+    content.textContent = ""; content.append(box);
   }
 }
 
@@ -1116,7 +1120,7 @@ async function save() {
     if (current !== c) return;
   }
   try { await invoke("write_text", { id: c.id, path: c.path, content: text, encoding: ed.meta.encoding }); setDirty(false); await stampTab(c); }
-  catch (e) { await ask("Save failed", String(e)); return; }
+  catch (e) { await saveFailed(c, e); return; }
   if (c.mode === "hex") {   // the bytes on screen are from before the save
     await refreshInfo(c);
     if (current === c && c.mode === "hex") { syncSeg(); renderHex(c); updateStatusBar(); }
@@ -1380,7 +1384,7 @@ async function saveHex(c: Tab) {
   }
   const snap = doc.snapshot(), view = hexView;
   try { await invoke("write_patches", { id: c.id, path: c.path, patches: hex.patchesOf(snap) }); }
-  catch (e) { await ask("Save failed", String(e)); return; }
+  catch (e) { await saveFailed(c, e); return; }
   doc.saved(snap); if (view === hexView) view?.written(snap);
   c.dirty = doc.edits.size > 0;
   await Promise.all([stampTab(c), refreshInfo(c)]);
@@ -1618,6 +1622,7 @@ function palRefresh() {
     if (!isVirtual(rail)) acts.push({ kind: "action", label: "Go to folder…", shortcut: key("⇧⌘L"), run: () => focusPathBar() });
     if (current && isEditMode(current.mode)) acts.push({ kind: "action", label: "Beautify (format SQL, JSON, XML…)", shortcut: isMac ? "⌥⇧F" : "Shift+Alt+F", run: () => runBeautify() });
     if (current && !current.untitled) {
+      if (current.conn === "local") { const c = current; acts.push({ kind: "action", label: "Open in default app", run: () => openInDefaultApp(c) }); }
       acts.push({ kind: "action", label: "Reveal in sidebar", run: () => { showSidebar(); reveal(current!.conn, current!.path); } });
       acts.push({ kind: "action", label: current.mode !== "hex" ? "Show as hex" : isViewable(current) && current.info.binary ? "Show preview" : "Show as text", shortcut: key("⇧⌘H"), run: toggleHex });
       if (current.mode === "hex") acts.push({ kind: "action", label: current.hex?.unlocked ? "Lock hex editing" : "Unlock hex editing", run: () => toggleHexLock() });
@@ -1711,6 +1716,7 @@ async function onMenu(id: string) {
   if (kind === "extchange") { setExtMode(val as ExtMode); syncMenu(); return; }
   if (fileView && ["font:bigger", "font:smaller", "font:reset"].includes(id)) { fileView.zoom(val === "bigger" ? 1 : val === "smaller" ? -1 : 0); return; }
   if (id === "beautify") { once("beautify", runBeautify); return; }
+  if (id === "admin") { once("admin", () => runAsAdmin()); return; }
   if (id === "default-app") { once("default-app", chooseDefaultApp); return; }
   if (id === "explorer-menu") { await setExplorerMenu(!explorerMenuOn()); syncMenu(); return; }
   if (kind === "find") {
@@ -1921,6 +1927,39 @@ async function setExplorerMenu(on: boolean) {
   catch (e) { await ask("Explorer menu", String(e)); }
 }
 
+// ======================= open a file in its default app =======================
+type AppInfo = { name: string | null; is_self: boolean; runs: boolean };
+const appFor = (path: string) => invoke<AppInfo>("default_app_for", { path }).catch(() => null);
+
+/** The "Open in Excel" menu item. None for SFTP files (other programs can't reach them) or when FolderPad is the default. */
+async function openInItems(conn: string, f: { name: string; path: string }): Promise<[string, () => void][]> {
+  if (conn !== "local") return [];
+  // The menu shouldn't wait for a slow answer: then it shows without the app's name.
+  const app = await Promise.race([appFor(f.path), sleep(250).then(() => null)]);
+  return app?.is_self ? [] : [[`Open in ${app?.name ?? "Default App"}`, () => openInDefaultApp(f)]];
+}
+
+async function openInDefaultApp(f: { name: string; path: string }) {
+  const app = await appFor(f.path);
+  if (app?.is_self) { await ask("Open in default app", `FolderPad is the default app for “${f.name}”.`, { noCancel: true }); return; }
+  if (app?.runs && await ask("Open in default app", `“${f.name}” is a program or script. Opening it can run it.`, { ok: "Open" }) === null) return;
+  // The other app reads the file from disk, so it wouldn't see unsaved changes.
+  const t = tabs.find(t => t.conn === "local" && t.path === f.path);
+  if (t?.dirty) {
+    const answered = ask("Unsaved changes", `“${t.name}” has changes that aren't saved yet. ${app?.name ?? "The other app"} would open the last saved version.`, { ok: "Save and Open", alt: "Open Anyway" });
+    $("ask-ok").focus();   // Enter saves, rather than opening the old version
+    const r = await answered;
+    if (r === null) return;
+    if (r !== ALT) {
+      if (current !== t) await activate(t);
+      await save();
+      if (t.dirty) return;   // the save was cancelled or failed
+    }
+  }
+  try { await invoke("open_in_default_app", { path: f.path }); }
+  catch (e) { await ask(`Couldn't open “${f.name}”`, String(e), { noCancel: true }); }
+}
+
 // ======================= default app for text files (Windows) =======================
 // Windows only lets the user change a default app, in Settings. So we ask, open FolderPad's page there,
 // and look again when the user comes back.
@@ -1969,6 +2008,35 @@ async function confirmDefaultApp() {
   removeEventListener("focus", confirmDefaultApp);
   await ask("Default text editor", "FolderPad now opens your .txt files.", { noCancel: true });
 }
+
+// ======================= administrator mode (Windows) =======================
+// Windows gives administrator rights to a program only when it starts, so this restarts FolderPad with
+// Windows' own permission prompt and opens the same files again.
+let admin = { supported: false, elevated: false };
+const DENIED = /\(os error 5\)/;
+const needsAdmin = (conn: string, err: unknown) => conn === "local" && admin.supported && !admin.elevated && DENIED.test(String(err));
+/** Shown under an "Access is denied" message; `path` is opened after the restart. */
+function adminButton(path: string) {
+  const b = el("button", "admin-btn", "Open in administrator mode…");
+  b.onclick = () => runAsAdmin(path);
+  return b;
+}
+async function runAsAdmin(path?: string) {
+  if (!admin.supported || admin.elevated || modalOpen()) return;
+  const dirty = tabs.filter(t => t.dirty), remote = tabs.some(t => t.conn !== "local");
+  let msg = "FolderPad restarts, and Windows asks for your permission. The files you have open are opened again" + (remote ? ", except those on servers." : ".")
+    + "\n\nUntil you close it, you can't drag files in from Explorer, and network drives may have to reconnect. Both are Windows restrictions.";
+  if (dirty.length) msg += "\n\n" + (dirty.length === 1 ? `“${dirty[0].name}” has unsaved changes, which will be lost.` : `${dirty.length} tabs have unsaved changes, which will be lost.`);
+  if ((await ask("Administrator mode", msg, { ok: dirty.length ? "Discard and Restart" : "Restart" })) === null) return;
+  // The last one ends up in front and is shown in the sidebar.
+  const open = [...tabs.filter(t => t !== current), ...(current ? [current] : [])].filter(t => t.conn === "local" && !t.untitled).map(t => t.path);
+  const paths = path === undefined ? open : [...open.filter(p => p !== path), path];
+  // Resolves to false when the user says no to Windows: everything stays as it is.
+  try { await invoke<boolean>("restart_as_admin", { paths }); }
+  catch (e) { await ask("Administrator mode", String(e), { noCancel: true }); }
+}
+const saveFailed = (c: Tab, e: unknown) => ask("Save failed", String(e) + (needsAdmin(c.conn, e)
+  ? "\n\nThis file may need administrator rights. Save your changes elsewhere with Save As, or copy them, then use File ▸ Run in Administrator Mode." : ""));
 
 // ======================= updates =======================
 // Help/FolderPad ▸ Check for Updates… asks GitHub (the latest release's latest.json) through the
@@ -2052,6 +2120,7 @@ findPrev.title = `Previous match (${isMac ? "⇧↩" : "Shift+Enter"})`; findNex
 document.querySelector("#find-field kbd")!.textContent = key("⌘F");
 (async () => {
   homePath = await homeOf("local");
+  if (isWin()) admin = await invoke<typeof admin>("admin_status").catch(() => admin);
   showEmpty(); renderRail(); showRail("home");
   invoke("build_menu", { languages: ed.languageNames }).then(() => { ed.reconfigure(); syncMenu(); });
   if (explorerMenuOn()) invoke("shell_integration", { on: true }).catch(() => {});
