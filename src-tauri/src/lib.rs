@@ -625,6 +625,8 @@ fn open_in_default_app(path: String) -> Result<(), String> {
     let p = std::path::Path::new(&path);
     if !p.is_absolute() || !p.exists() { return Err("The file no longer exists.".into()); }
     open_with::open(p)
+}
+
 #[tauri::command]
 fn admin_status() -> admin::Status {
     admin::status()
@@ -689,10 +691,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_url, mono_fonts,
             connect_sftp, disconnect, open_archive, archive_tree, home_dir, list_dir, file_info, read_chunk, read_text, write_text, write_patches, build_menu, set_menu_checks, file_stat, file_hash, secret_set, secret_get, secret_delete, list_files, search_files, cancel_search, fs_create, fs_rename, fs_delete,
-            take_open_paths, shell_integration, default_app_register, default_app_status, default_app_settings, local_is_network, update_check, update_install, restart_app
-            connect_sftp, disconnect, home_dir, list_dir, file_info, read_chunk, read_text, write_text, write_patches, build_menu, set_menu_checks, file_stat, file_hash, secret_set, secret_get, secret_delete, list_files, search_files, cancel_search, fs_create, fs_rename, fs_delete,
-            take_open_paths, shell_integration, default_app_register, default_app_status, default_app_settings, default_app_for, open_in_default_app, local_is_network, update_check, update_install, restart_app
-            take_open_paths, shell_integration, default_app_register, default_app_status, default_app_settings, admin_status, restart_as_admin, local_is_network, update_check, update_install, restart_app
+            take_open_paths, shell_integration, default_app_register, default_app_status, default_app_settings, default_app_for, open_in_default_app, admin_status, restart_as_admin, local_is_network, update_check, update_install, restart_app
         ])
         .build(context)
         .expect("error while running tauri application")
