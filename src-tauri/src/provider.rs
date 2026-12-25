@@ -54,6 +54,8 @@ pub fn sniff_bom(sample: &[u8]) -> Option<&'static str> {
 /// A place files can live: the local disk, an SFTP server, ...
 pub trait Provider: Send + Sync {
     fn list(&self, path: &str) -> Result<Vec<Entry>, String>;
+    /// The contents of a folder link that itself refuses to be listed, read from the folder it points to.
+    fn list_link(&self, _path: &str) -> Option<Vec<Entry>> { None }
     fn read_range(&self, path: &str, offset: u64, len: usize) -> Result<Vec<u8>, String>;
     fn size(&self, path: &str) -> Result<u64, String>;
     fn write(&self, path: &str, data: &[u8]) -> Result<(), String>;
@@ -155,6 +157,17 @@ impl Provider for Local {
         }
         sort_entries(&mut out);
         Ok(out)
+    }
+    /// Windows keeps junctions under the folder names of old versions ("Local Settings", "My Documents",
+    /// "C:\Documents and Settings") that nobody may list, administrators included. Their targets are
+    /// ordinary folders, and paths through the junction work, so the entries stay under its name.
+    fn list_link(&self, path: &str) -> Option<Vec<Entry>> {
+        if !cfg!(windows) { return None; }
+        let link = Path::new(path);
+        let target = link.parent()?.join(fs::read_link(link).ok()?);
+        let mut out = self.list(target.to_str()?).ok()?;
+        for e in &mut out { e.path = link.join(&e.name).to_string_lossy().into_owned(); }
+        Some(out)
     }
     fn read_range(&self, path: &str, offset: u64, len: usize) -> Result<Vec<u8>, String> {
         let mut f = File::open(path).map_err(|e| e.to_string())?;
@@ -367,5 +380,36 @@ mod tests {
         fs::remove_file(&p).unwrap();
         assert!(Local.write_at(path, &[(0, b"x".to_vec())]).is_err());
         assert!(!p.exists());
+    }
+
+    /// The same thing Windows does with "Local Settings": a junction with a "nobody may list" rule.
+    #[cfg(windows)]
+    #[test]
+    fn lists_through_a_junction_that_denies_listing() {
+        let run = |cmd: &str, args: &[&str]| {
+            let out = std::process::Command::new(cmd).args(args).output().unwrap();
+            assert!(out.status.success(), "{cmd} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        let base = std::env::temp_dir().join(format!("folderpad-junction-{}", std::process::id()));
+        let (target, link) = (base.join("Local"), base.join("Local Settings"));
+        fs::create_dir_all(target.join("Temp")).unwrap();
+        fs::write(target.join("Temp").join("a.txt"), b"hello").unwrap();
+        let l = link.to_str().unwrap();
+        run("cmd", &["/c", "mklink", "/J", l, target.to_str().unwrap()]);
+        run("icacls", &[l, "/deny", "*S-1-1-0:(RD)", "/L"]);
+
+        let err = Local.list(l).err().expect("listing the junction itself should be refused");
+        assert!(err.contains("(os error 5)"), "{err}");
+        let got = Local.list_link(l).unwrap();
+        assert_eq!(got.len(), 1);
+        assert!(got[0].is_dir);
+        assert_eq!(got[0].path, link.join("Temp").to_string_lossy());
+        let inner = Local.list(&got[0].path).unwrap();
+        assert_eq!(Local.read_range(&inner[0].path, 0, 9).unwrap(), b"hello");
+        // An ordinary folder is not a link.
+        assert!(Local.list_link(target.to_str().unwrap()).is_none());
+
+        fs::remove_dir(&link).unwrap();
+        fs::remove_dir_all(&base).unwrap();
     }
 }
